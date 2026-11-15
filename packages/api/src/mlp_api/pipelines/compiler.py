@@ -360,7 +360,7 @@ def finetune_steps(
             distilled_dataset=distilled_dataset,
             previous_model_version=previous_model_version,
             swept_parameters=swept if phase.params_from else "",
-            # The Smoke Test's interrupted step saves at its first step; one without minutes keeps none.
+            # The Smoke Test's interrupted step saves at step one; one without minutes keeps none.
             checkpoint_minutes=(
                 "0" if interrupt else str(settings.checkpoint_minutes) if checkpoints else ""
             ),
