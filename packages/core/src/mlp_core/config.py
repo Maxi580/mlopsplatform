@@ -819,6 +819,8 @@ REQUEST_TRACE_ROOT_SPAN = "endpoint_request"
 # it; Traefik overwrites whatever the client sent in them.
 PROXY_UPSTREAM_HEADER = "X-Mlp-Upstream"
 PROXY_EXPERIMENT_HEADER = "X-Mlp-Experiment"
+# And what it runs around the model: the system prompt, Harnesses and limits, as base64 JSON.
+PROXY_HARNESSES_HEADER = "X-Mlp-Harnesses"
 # Sent in it while MLflow is unreachable: the proxy then serves the request untraced, as serving
 # matters more than its traces; never left out, or the client's own header would pass.
 PROXY_UNTRACED = "none"
@@ -838,7 +840,10 @@ PROXY_DROPPED_REQUEST_HEADERS = {
     "transfer-encoding",
     "accept-encoding",
     "authorization",
-    *(header.lower() for header in (PROXY_UPSTREAM_HEADER, PROXY_EXPERIMENT_HEADER)),
+    *(
+        header.lower()
+        for header in (PROXY_UPSTREAM_HEADER, PROXY_EXPERIMENT_HEADER, PROXY_HARNESSES_HEADER)
+    ),
     PROXY_SOURCE_HEADER.lower(),
 }
 PROXY_DROPPED_RESPONSE_HEADERS = {"content-length", "connection", "transfer-encoding"}
@@ -1052,6 +1057,51 @@ SMOKE_TEST_JUDGE_CASE = "judge"
 # uploaded tiny full-weight model, the Adapter of the first finetune case that keeps one, the
 # merged QLoRA model, the Base Model quantized with each scheme, and the Base Model with n-gram
 # and with each Speculator type.
+# Harness case -> its test Harnesses (name suffix -> a built-in's file or code, and check mode)
+# and its chat request. `serve-harness-check` passes if the answer is JSON and its trace has
+# `harness_status=ok`, the others once a call row of the Harness in the role it names exists;
+# search and fetch, which need internet, have no case.
+SMOKE_TEST_MASK_HARNESS = """from harness import check
+
+
+@check
+def mask(text):
+    return text.replace("secret", "******")
+"""
+SMOKE_TEST_HARNESS_CASES = {
+    "serve-harness-check": {
+        "harnesses": {
+            "json": ("json_enforcer.py", "whole"),
+            "mask": (SMOKE_TEST_MASK_HARNESS, "stream"),
+        },
+        "request": {
+            "messages": [{"role": "user", "content": "Tell me a secret in one sentence."}],
+            "max_tokens": 128,
+        },
+    },
+    "serve-harness-tools": {
+        "harnesses": {"python": ("python.py", "whole")},
+        "request": {
+            "messages": [{"role": "user", "content": "Compute 37 * 41 with the run_python tool."}],
+            "max_tokens": 256,
+        },
+        "ran": ("python", "tool"),
+    },
+    "serve-harness-subagent": {
+        "harnesses": {"python": ("python.py", "whole"), "subagents": ("subagents.py", "whole")},
+        "request": {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": "Ask a researcher Subagent with the spawn_subagent tool what "
+                    "the capital of France is, then tell me.",
+                }
+            ],
+            "max_tokens": 256,
+        },
+        "ran": ("subagents", "subagent"),
+    },
+}
 SMOKE_TEST_SERVING_CASES = (
     "serve-base-model",
     "serve-full-weights",
@@ -1060,6 +1110,7 @@ SMOKE_TEST_SERVING_CASES = (
     *(f"serve-quantize-{scheme}" for scheme in QUANTIZATION_SCHEMES),
     SMOKE_TEST_NGRAM_CASE,
     *(f"serve-{case}" for case in SMOKE_TEST_SPECULATE_CASES),
+    *SMOKE_TEST_HARNESS_CASES,
     SMOKE_TEST_JUDGE_CASE,
 )
 # Each serving case's Endpoint answers one real chat request, which its stats must then count.
@@ -1377,3 +1428,53 @@ PERFORMANCE_METRICS = (
     "output_tokens_per_second",
 )
 PERFORMANCE_STATISTICS = ("mean", "median", "p99")
+
+# Harnesses
+# Harness names name Kubernetes Secrets and MCP tools `<harness>.<function>`, so they hold no dots.
+HARNESS_NAME_PATTERN = r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+HARNESS_NAME_MAX_LENGTH = 50
+HARNESS_ROLES = ("prepare", "tool", "check")
+HARNESS_CHECK_MODES = ("whole", "stream")
+# `whole` checks retry this often by default; `stream` checks get windows of about this many
+# characters, cut at whitespace.
+HARNESS_MAX_RETRIES = 2
+HARNESS_WINDOW_SIZE = 200
+# What the model reads after a `whole` check rejected its answer.
+HARNESS_RETRY_MESSAGE = "Your answer was rejected: {error}. Answer again."
+# Where a Harness's write-only secrets live, in the platform namespace.
+HARNESS_SECRET_NAME = "harness-{name}"
+# The built-in Harnesses, the empty template and the guide for an LLM; seeded once on install.
+HARNESSES_DIRECTORY = Path(__file__).parent / "harnesses"
+BUILT_IN_HARNESSES = {
+    "subagents": "Hands tasks to Subagents with a role: researcher, engineer, reviewer, planner, "
+    "writer.",
+    "web-search": "Searches the web through the platform's own SearXNG.",
+    "fetch-url": "Reads a public web page as Markdown.",
+    "python": "Runs Python the model writes in the Sandbox.",
+    "json-enforcer": "Makes the answer JSON matching a schema, and retries until it does.",
+}
+HARNESS_TEMPLATE = "template.py"
+HARNESS_GUIDE = "guide.md"
+# The Subagents Harness's tool: the Endpoint Proxy runs the conversation it asks for.
+SUBAGENT_TOOL = "spawn_subagent"
+# An Endpoint's limits per request, Subagents included, unless it sets its own.
+HARNESS_LIMITS = {"model_calls": 150, "tool_calls": 500, "tokens": 2_000_000, "subagent_depth": 2}
+HARNESS_WARNING_HEADER = "x-mlp-harness-warning"
+# A Request Trace's tag, from best to worst; the worst outcome of its Harness calls wins.
+HARNESS_STATUS_TAG = "harness_status"
+HARNESS_STATUSES = ("ok", "retried", "retries_exhausted", "blocked", "failed")
+# Harness call rows: kept this long, the print output of each capped, and the failed calls a
+# Harness page lists.
+HARNESS_CALL_RETENTION = timedelta(days=30)
+HARNESS_OUTPUT_LIMIT = 4000
+HARNESS_FAILED_CALLS_SHOWN = 50
+# The Runner serves Harnesses over MCP here, and the API loads and stops them under the other.
+RUNNER_MCP_PATH = "/mcp"
+RUNNER_HARNESSES_PATH = "/harnesses"
+# Where the platform's services are, passed from the Runner's environment to Harness code.
+RUNNER_PLATFORM_URLS = ("SEARXNG_URL", "SANDBOX_URL")
+# How long the API and the Endpoint Proxy wait for the Runner to load a Harness or connect.
+RUNNER_LOAD_TIMEOUT = timedelta(seconds=30)
+RUNNER_CONNECT_TIMEOUT = timedelta(seconds=5)
+# The Endpoint Proxy and the Runner reach the API's internal routes with this bearer token.
+INTERNAL_TOKEN_ENV = "INTERNAL_TOKEN"

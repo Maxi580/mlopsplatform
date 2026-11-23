@@ -15,6 +15,7 @@ from mlp_api.endpoints.lifecycle import (
     list_endpoints,
     preview_endpoint,
     restart_endpoint,
+    set_endpoint_harnesses,
     start_endpoint,
     stop_endpoint,
     traces_experiment_id,
@@ -22,10 +23,11 @@ from mlp_api.endpoints.lifecycle import (
 from mlp_api.endpoints.request_traces import RequestFilters, endpoint_request, endpoint_requests
 from mlp_api.endpoints.stats import endpoint_stats_summary, fetch_endpoint_stats
 from mlp_api.endpoints.stats_history import endpoint_history
+from mlp_api.harnesses.endpoint_harnesses import proxy_harnesses_header
 from mlp_api.judge.judging import Judging, set_endpoint_judging
 from mlp_api.pipelines.compiler import endpoint_service_url
 from mlp_core import api_paths, config
-from mlp_core.endpoint_spec import EndpointName, EndpointSpec
+from mlp_core.endpoint_spec import EndpointName, EndpointSpec, HarnessOptions
 
 router = APIRouter()
 
@@ -196,12 +198,28 @@ def verify_endpoint_key(request: Request, response: Response) -> dict:
     state = request.app.state
     name = opened_endpoint(request, endpoint_uuid)
 
-    # 3. Its vLLM and experiment, which Traefik puts over whatever the client sent in them.
+    # 3. Its vLLM, experiment and Harnesses, which Traefik puts over whatever the client sent.
     experiment_id = traces_experiment_id(state, name) or config.PROXY_UNTRACED
     namespace = state.cluster.endpoint_environment.namespace
     response.headers[config.PROXY_UPSTREAM_HEADER] = endpoint_service_url(name, namespace)
     response.headers[config.PROXY_EXPERIMENT_HEADER] = experiment_id
+    spec = find_endpoint(state.engine, name).spec
+    response.headers[config.PROXY_HARNESSES_HEADER] = proxy_harnesses_header(
+        state.engine, name, spec
+    )
     return {}
+
+
+# Applies from the Endpoint's next request, running or not.
+@router.put(api_paths.ENDPOINT_HARNESSES)
+def harnesses(name: str, options: HarnessOptions, request: Request) -> dict:
+    refuse_the_judge(name)
+    try:
+        return set_endpoint_harnesses(request.app.state, name, options)
+    except LookupError as error:
+        raise HTTPException(404, str(error)) from None
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
 
 
 @router.put(api_paths.ENDPOINT_JUDGING)

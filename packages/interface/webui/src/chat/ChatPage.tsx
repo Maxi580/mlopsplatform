@@ -1,4 +1,12 @@
-import { CircleAlert, LoaderCircle, Plus, Send, ThumbsDown, ThumbsUp } from "lucide-react";
+import {
+  CircleAlert,
+  LoaderCircle,
+  Plus,
+  Send,
+  ThumbsDown,
+  ThumbsUp,
+  TriangleAlert,
+} from "lucide-react";
 import { useState } from "react";
 import { pathOnThisOrigin } from "../address";
 import { errorMessage, useApi } from "../api";
@@ -7,16 +15,23 @@ import {
   CHAT_DEFAULTS,
   CHAT_SOURCE,
   ENDPOINT_LIST_REFRESH_MS,
+  HARNESS_WARNING_HEADER,
   SOURCE_HEADER,
   TRACE_ID_HEADER,
 } from "../config";
 import type { Endpoint } from "../serving/endpoint";
 
 type Rating = "up" | "down";
+// A tool call, its result, or a Subagent starting or ending, as the Endpoint Proxy streams it.
+type Step = { type: string; name?: string; role?: string; arguments?: string; content?: string };
 type Turn = {
   role: "user" | "assistant";
   content: string;
   reasoning?: string;
+  steps?: Step[];
+  // Why a Harness was skipped, and why the answer was blocked or stopped.
+  warnings?: string[];
+  error?: string;
   // The answer's Request Trace, which Feedback refers to.
   traceId?: string;
   rating?: Rating;
@@ -142,13 +157,36 @@ export default function ChatPage() {
           // biome-ignore lint/suspicious/noArrayIndexKey: see above.
           <div key={index} className={`chat-message ${turn.role}`}>
             <span className="muted">{turn.role}</span>
+            {!!turn.warnings?.length && (
+              <p className="banner warning">
+                <TriangleAlert size={16} /> {turn.warnings.join("; ")}
+              </p>
+            )}
             {turn.reasoning && (
               <details className="reasoning">
                 <summary>Reasoning</summary>
                 <pre>{turn.reasoning}</pre>
               </details>
             )}
+            {!!turn.steps?.length && (
+              <details className="reasoning">
+                <summary>
+                  {turn.steps.length} step{turn.steps.length === 1 ? "" : "s"}
+                </summary>
+                {turn.steps.map((step, at) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: the steps of one answer, in order.
+                  <pre key={at} className="chat-step">
+                    {stepText(step)}
+                  </pre>
+                ))}
+              </details>
+            )}
             <ChatText text={turn.content} />
+            {turn.error && (
+              <p className="banner danger">
+                <CircleAlert size={16} /> {turn.error}
+              </p>
+            )}
             {turn.traceId && (
               <span className="chat-rating">
                 {(["up", "down"] as const).map((rating) => {
@@ -227,13 +265,20 @@ async function streamAnswer(
       ...(settings.max_tokens && { max_tokens: Number(settings.max_tokens) }),
     }),
   });
+  // 2. A Harness's refusal is the answer's error; a skipped Harness is a warning.
+  const answer: Turn = { role: "assistant", content: "", reasoning: "", steps: [] };
+  answer.traceId = response.headers.get(TRACE_ID_HEADER) ?? undefined;
+  const warning = response.headers.get(HARNESS_WARNING_HEADER);
+  answer.warnings = warning ? warning.split(" | ") : [];
   if (!response.ok || !response.body) {
-    throw new Error(`The Endpoint answered ${response.status}: ${await response.text()}`);
+    const text = await response.text();
+    const refused = harnessError(text);
+    if (!refused) throw new Error(`The Endpoint answered ${response.status}: ${text}`);
+    onAnswer({ ...answer, error: refused });
+    return;
   }
 
-  // 2. Its server-sent events, each adding to the answer and its reasoning.
-  const answer: Turn = { role: "assistant", content: "", reasoning: "" };
-  answer.traceId = response.headers.get(TRACE_ID_HEADER) ?? undefined;
+  // 3. Its server-sent events, each adding to the answer, its reasoning or its steps.
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let pending = "";
   for (;;) {
@@ -245,13 +290,38 @@ async function streamAnswer(
     for (const line of lines) {
       const data = line.startsWith("data:") ? line.slice("data:".length).trim() : "";
       if (!data || data === "[DONE]") continue;
-      const delta = JSON.parse(data).choices?.[0]?.delta ?? {};
+      const event = JSON.parse(data);
+      if (event.mlp_step) answer.steps = [...(answer.steps ?? []), event.mlp_step];
+      if (event.mlp_warning) answer.warnings = [...(answer.warnings ?? []), event.mlp_warning];
+      if (event.error) answer.error = harnessError(data) ?? JSON.stringify(event.error);
+      const delta = event.choices?.[0]?.delta ?? {};
       answer.content += delta.content ?? "";
       // vLLM names it `reasoning_content`, newer ones `reasoning`.
       answer.reasoning += delta.reasoning_content ?? delta.reasoning ?? "";
     }
     onAnswer({ ...answer });
   }
+}
+
+/** What a Harness refused with: a Block's reason or the limit hit; else nothing. */
+function harnessError(text: string): string | undefined {
+  try {
+    const { error } = JSON.parse(text);
+    if (error?.type === "harness_limit") {
+      return `The request hit its ${error.limit} limit (${error.used} of ${error.max})`;
+    }
+    return error?.message;
+  } catch {
+    return undefined;
+  }
+}
+
+function stepText(step: Step): string {
+  if (step.type === "tool_call") return `→ ${step.name}(${step.arguments ?? ""})`;
+  if (step.type === "tool_result") return `← ${step.name}: ${step.content ?? ""}`;
+  if (step.type === "subagent_start") return `Subagent (${step.role}) started`;
+  if (step.type === "subagent_end") return `Subagent (${step.role}) answered`;
+  return JSON.stringify(step);
 }
 
 // Plain text, with ``` fences shown as code blocks.

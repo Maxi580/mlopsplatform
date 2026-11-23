@@ -41,6 +41,16 @@ spec:
             # Where Request Traces go over OTLP, as vLLM sends its own span.
             - name: MLFLOW_URL
               value: http://mlflow.{{ .Values.namespaces.mlflow }}.svc.cluster.local:{{ .Values.ports.mlflow }}
+            # Where Harnesses run, and where their calls are recorded with the internal token.
+            - name: RUNNER_URL
+              value: http://runner.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ports.runner }}
+            - name: API_URL
+              value: http://api.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ports.api }}
+            - name: INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: mlp-credentials
+                  key: internalToken
           ports:
             - containerPort: {{ .Values.ports.proxy }}
           readinessProbe:

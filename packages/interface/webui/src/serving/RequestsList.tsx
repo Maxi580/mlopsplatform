@@ -1,10 +1,12 @@
 import { CircleAlert, ExternalLink, LoaderCircle, ThumbsDown, ThumbsUp, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { callApi, errorMessage, useApi } from "../api";
 import { endpointRequest, endpointRequests } from "../apiPaths";
 import {
   ENDPOINT_HISTORY_RETENTION_DAYS,
   FEEDBACK_FILTERS,
+  HARNESS_STATUSES,
   JUDGE_SCORES,
   REQUEST_SOURCES,
   REQUEST_STATUSES,
@@ -21,14 +23,15 @@ type Filters = Record<string, string>;
 type Order = "time" | "latency";
 
 /** Every request to the Endpoint, filtered, newest or slowest first, a page at a time; a click
- * on one opens its full content in a drawer. */
+ * on one, or `?trace=` in the address, opens its full content in a drawer. */
 export default function RequestsList({ name }: { name: string }) {
+  const [searchParams] = useSearchParams();
   const [filters, setFilters] = useState<Filters>({});
   const [order, setOrder] = useState<Order>("time");
   const [rows, setRows] = useState<RequestTrace[]>();
   const [next, setNext] = useState<string | null>(null);
   const [error, setError] = useState<string>();
-  const [open, setOpen] = useState<string>();
+  const [open, setOpen] = useState(searchParams.get("trace") ?? undefined);
 
   async function load(pageToken: string | null) {
     try {
@@ -61,6 +64,11 @@ export default function RequestsList({ name }: { name: string }) {
         <FilterInput label="To" type="datetime-local" onChange={filter("to")} />
         <FilterSelect label="Source" choices={REQUEST_SOURCES} onChange={filter("source")} />
         <FilterSelect label="Status" choices={REQUEST_STATUSES} onChange={filter("status")} />
+        <FilterSelect
+          label="Harnesses"
+          choices={HARNESS_STATUSES}
+          onChange={filter("harness_status")}
+        />
         <FilterSelect label="Feedback" choices={FEEDBACK_FILTERS} onChange={filter("rating")} />
         <FilterInput label="Score from" type="number" onChange={filter("score_min")} />
         <FilterInput label="Score to" type="number" onChange={filter("score_max")} />
@@ -85,11 +93,19 @@ export default function RequestsList({ name }: { name: string }) {
           <table className="requests-table">
             <thead>
               <tr>
-                {["Time", "Source", "Status", "Latency", "TTFT", "Tokens", "👍/👎", "Score"].map(
-                  (column) => (
-                    <th key={column}>{column}</th>
-                  ),
-                )}
+                {[
+                  "Time",
+                  "Source",
+                  "Status",
+                  "Harnesses",
+                  "Latency",
+                  "TTFT",
+                  "Tokens",
+                  "👍/👎",
+                  "Score",
+                ].map((column) => (
+                  <th key={column}>{column}</th>
+                ))}
                 <th>Prompt</th>
               </tr>
             </thead>
@@ -99,6 +115,7 @@ export default function RequestsList({ name }: { name: string }) {
                   <td title={row.arrived_at}>{arrivedText(row.arrived_at)}</td>
                   <td>{row.source ?? "—"}</td>
                   <td>{row.status ?? "—"}</td>
+                  <td>{row.harness_status ?? "—"}</td>
                   <td>{formatSeconds(row.latency)}</td>
                   <td>{formatSeconds(row.time_to_first_token)}</td>
                   <td>{tokensText(row)}</td>

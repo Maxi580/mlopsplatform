@@ -246,6 +246,7 @@ def serving_cases(
         base: {"model": base_model},
         full_weights: {"model": uploaded_model},
         config.SMOKE_TEST_NGRAM_CASE: {"model": base_model, "speculative": config.SMOKE_TEST_NGRAM},
+        **{case: {"model": base_model} for case in config.SMOKE_TEST_HARNESS_CASES},
         config.SMOKE_TEST_JUDGE_CASE: {"model": base_model},
     }
     for case in speculations:

@@ -1,4 +1,5 @@
 import re
+import secrets
 import time
 from datetime import UTC, datetime
 
@@ -75,12 +76,22 @@ def is_endpoint_feedback(request: Request) -> bool:
     return re.fullmatch(pattern, request.url.path) is not None
 
 
+# The Endpoint Proxy posts harness call rows with the internal token, and nothing else.
+def is_endpoint_proxy(request: Request) -> bool:
+    expected = f"Bearer {request.app.state.internal_token}"
+    authorization = request.headers.get("authorization", "")
+    return request.url.path == api_paths.HARNESS_CALLS and secrets.compare_digest(
+        authorization.encode(), expected.encode()
+    )
+
+
 async def require_login(request: Request, call_next) -> Response:
     allowed = (
         request.url.path in PUBLIC_PATHS
         or is_logged_in(request)
         or is_pipeline_step(request)
         or is_endpoint_feedback(request)
+        or is_endpoint_proxy(request)
     )
     if allowed:
         return await call_next(request)

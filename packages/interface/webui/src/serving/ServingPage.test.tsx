@@ -69,6 +69,7 @@ const chat: Endpoint = {
   url: `https://platform.test${ENDPOINT_PATH}`,
   key: "key-of-chat",
   created_at: "2026-10-02T08:30:00+00:00",
+  spec: { model: "model:qwen-sft@2" },
   stats: null,
   judge: false,
   judging: { judged: false, every: 10, max_per_hour: 60 },
@@ -102,6 +103,15 @@ const routes: Parameters<typeof fakeApi>[0] = {
   ],
   "GET /settings": [200, { gpu_count: 1 }],
   "GET /judge": [200, { enabled: false, spec: null, system_prompt: "Rate it.", status: null }],
+  "GET /harnesses": [
+    200,
+    ["weather", "json-enforcer"].map((name) => ({
+      name,
+      description: `The ${name} Harness.`,
+      functions: [{ name: "f", role: "tool", description: "" }],
+      endpoints: [],
+    })),
+  ],
 };
 
 test("Endpoints are listed with model, status and URL", async () => {
@@ -1000,4 +1010,35 @@ test("the GPU Share the Judge would run on shows before saving", async () => {
   await userEvent.type(await screen.findByRole("combobox", { name: /^Judge model/ }), "hf:x/y");
 
   expect(await screen.findByText("GPU Share 20%, up to 4096 tokens")).toBeInTheDocument();
+});
+
+test("an Endpoint starts with its system prompt and Harnesses in the order picked", async () => {
+  const user = userEvent.setup();
+  const calls = fakeApi({ ...routes, "POST /endpoints": [201, { ...chat, name: "sft" }] });
+  renderApp("/serving");
+
+  await user.type(await screen.findByRole("combobox", { name: /^Model/ }), "model:qwen-sft@2");
+  await user.type(screen.getByLabelText(/^Endpoint name/), "sft");
+  await user.type(screen.getByLabelText(/^Endpoint system prompt/), "Be brief.");
+  const adding = screen.getByRole("combobox", { name: "Harness to add" });
+  await screen.findByRole("option", { name: "weather: The weather Harness." });
+  await user.selectOptions(adding, "weather");
+  await user.click(screen.getByRole("button", { name: /^Add/ }));
+  await user.selectOptions(adding, "json-enforcer");
+  await user.click(screen.getByRole("button", { name: /^Add/ }));
+  await user.click(screen.getByRole("button", { name: "Move json-enforcer up" }));
+  await user.clear(screen.getByLabelText(/^Tool calls/));
+  await user.type(screen.getByLabelText(/^Tool calls/), "20");
+  await user.click(screen.getByRole("button", { name: /^start/i }));
+
+  await screen.findByText(/Started sft/);
+  const sent = calls.filter((call) => call.route === "POST /endpoints").at(-1)?.body;
+  expect(sent).toEqual({
+    model: "model:qwen-sft@2",
+    name: "sft",
+    ...DEFAULTS,
+    system_prompt: "Be brief.",
+    harnesses: ["json-enforcer", "weather"],
+    harness_limits: { tool_calls: 20 },
+  });
 });

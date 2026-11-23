@@ -27,6 +27,7 @@ import { NO_CATALOG } from "../fields/catalog";
 import GpuShareField from "../fields/GpuShareField";
 import ModelPicker from "../fields/ModelPicker";
 import { formatShare } from "../fields/numbers";
+import HarnessSection, { changedHarnessOptions, NO_HARNESSES } from "../harnesses/HarnessSection";
 import FailureRow from "../pipelines/FailureRow";
 import FormSectionView from "../pipelines/FormSectionView";
 import {
@@ -43,6 +44,7 @@ import EndpointPreview from "./EndpointPreview";
 import {
   type Endpoint,
   formatSeconds,
+  type HarnessOptions,
   type PublishedSchema,
   ratePerSecond,
   servingOptionsForm,
@@ -459,6 +461,7 @@ function StartForm({ onStarted }: { onStarted: (name: string) => void }) {
   const [model, setModel] = useState("");
   const [name, setName] = useState("");
   const [speculative, setSpeculative] = useState<Speculative | null>(null);
+  const [harnessOptions, setHarnessOptions] = useState<HarnessOptions>(NO_HARNESSES);
   const [values, setValues] = useState<FormValues>({ fields: {}, more: {} });
   const [errors, setErrors] = useState<ReturnType<typeof placeErrors>>();
   const [busy, setBusy] = useState(false);
@@ -474,6 +477,7 @@ function StartForm({ onStarted }: { onStarted: (name: string) => void }) {
       name: name.trim(),
       ...pipelineRequestFromForm(form, values),
       ...(speculative && { speculative }),
+      ...changedHarnessOptions(harnessOptions),
     };
     try {
       const started = await callApi<Endpoint>(ENDPOINTS, body);
@@ -559,6 +563,7 @@ function StartForm({ onStarted }: { onStarted: (name: string) => void }) {
         value={speculative}
         onChange={setSpeculative}
       />
+      <HarnessSection value={harnessOptions} onChange={setHarnessOptions} />
       <EndpointPreview
         spec={
           model.trim()

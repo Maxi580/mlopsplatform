@@ -6,6 +6,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from mlp_core.config import (
     ENDPOINT_NAME_MAX_LENGTH,
+    HARNESS_LIMITS,
+    HARNESS_NAME_MAX_LENGTH,
+    HARNESS_NAME_PATTERN,
     SERVING_GPU_MEMORY_UTILIZATION,
     SERVING_MAX_NUM_SEQS,
     SPECULATIVE_METHODS,
@@ -95,7 +98,40 @@ class Speculative(BaseModel):
         return self
 
 
-class EndpointSpec(ServingOptions):
+HarnessName = Annotated[
+    str, Field(pattern=HARNESS_NAME_PATTERN, max_length=HARNESS_NAME_MAX_LENGTH)
+]
+
+
+class HarnessLimits(BaseModel):
+    """What one request may use, its Subagents included; hitting one answers HTTP 422."""
+
+    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
+
+    model_calls: int = Field(HARNESS_LIMITS["model_calls"], gt=0)
+    """Calls to the model."""
+    tool_calls: int = Field(HARNESS_LIMITS["tool_calls"], gt=0)
+    """Calls to Harness tools."""
+    tokens: int = Field(HARNESS_LIMITS["tokens"], gt=0)
+    """Prompt and answer tokens of every model call."""
+    subagent_depth: int = Field(HARNESS_LIMITS["subagent_depth"], ge=0)
+    """How deep Subagents may start Subagents of their own."""
+
+
+class HarnessOptions(BaseModel):
+    """What the Endpoint Proxy runs around the model; changeable while the Endpoint runs."""
+
+    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
+
+    system_prompt: str = ""
+    """Put before every chat's messages."""
+    harnesses: list[HarnessName] = []
+    """The Harnesses run around the model, in this order."""
+    harness_limits: HarnessLimits = HarnessLimits()
+    """What one request may use."""
+
+
+class EndpointSpec(ServingOptions, HarnessOptions):
     model: BaseModelReference | ModelReference
     """The Model Version or Base Model to serve."""
     speculative: Speculative | None = None
@@ -143,7 +179,8 @@ def vllm_args(
         args += ["--enable-lora", "--lora-modules", lora, "--max-lora-rank", str(rank)]
 
     # 2. The serving options that are set; a boolean one is switched on or off explicitly.
-    options = spec.model_dump(exclude={"model", "tool_parser", "speculative"}, exclude_none=True)
+    not_vllm = {"model", "tool_parser", "speculative", *HarnessOptions.model_fields}
+    options = spec.model_dump(exclude=not_vllm, exclude_none=True)
     # Leaving out the flag would give vLLM's 0.9, far more than the GPU Share it requests.
     options["gpu_memory_utilization"] = serving_share(spec)
     for option, value in options.items():

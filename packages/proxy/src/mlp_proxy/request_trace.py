@@ -21,8 +21,8 @@ class RequestTrace:
     def add(self, chunk: bytes) -> None:
         self.answer += chunk
 
-    def finish(self, status: int, error: str | None = None) -> None:
-        """Ends the span with the request, the answer, the HTTP status and any error."""
+    def finish(self, status: int, error: str | None = None, tags: dict | None = None) -> None:
+        """Ends the span with the request, the answer, the HTTP status, any error and tags."""
         # 1. The answer as one response, streamed or not; vLLM reports an error in it.
         response = answer_response(bytes(self.answer)) if self.answer else None
         if error is None and (status >= 400 or (response or {}).get("error")):
@@ -37,6 +37,7 @@ class RequestTrace:
                 "http.status_code": status,
                 config.MLFLOW_TRACE_TAG.format(key="source"): self.source,
                 config.MLFLOW_TRACE_TAG.format(key="status"): "error" if error else "ok",
+                **{config.MLFLOW_TRACE_TAG.format(key=key): v for key, v in (tags or {}).items()},
             }
         )
         if error:

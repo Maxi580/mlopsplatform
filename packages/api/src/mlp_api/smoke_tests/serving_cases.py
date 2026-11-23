@@ -13,6 +13,7 @@ from mlp_api.endpoints.lifecycle import (
 from mlp_api.endpoints.request_traces import assessment
 from mlp_api.endpoints.stats import curated_values, fetch_endpoint_stats
 from mlp_api.pipelines.lifecycle import pipeline, set_pipeline, unfinished
+from mlp_api.smoke_tests.harness_cases import harness_case_result
 from mlp_api.smoke_tests.judge_case import judge_case_result
 from mlp_api.smoke_tests.lifecycle import is_smoke_test
 from mlp_api.smoke_tests.traces import is_traced_in_full
@@ -39,6 +40,9 @@ def run_serving_cases(state) -> None:
                 continue
             if case == config.SMOKE_TEST_JUDGE_CASE:
                 cases[case] = judge_case_result(state, row.name, row.request[case])
+            elif case in config.SMOKE_TEST_HARNESS_CASES:
+                model = row.request[case]["model"]
+                cases[case] = harness_case_result(state, row.name, case, model)
             else:
                 name = f"{row.name}-{case}"
                 cases[case] = serving_case_result(state, name, row.request[case], cases, endpoints)

@@ -1630,3 +1630,233 @@ td:has(> .judging-form) {
   gap: 8px;
   align-items: end;
 }
+
+/* Harnesses */
+
+.banner.warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.role-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.role-prepare {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.role-tool {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.role-check {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.harness-table .badge,
+.page-header h1 .badge {
+  margin-left: 8px;
+}
+
+.endpoint-link + .endpoint-link::before {
+  content: ", ";
+  color: var(--text-muted);
+}
+
+.harness-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 16px;
+  margin: 0 0 16px;
+}
+
+.harness-facts dt {
+  color: var(--text-muted);
+}
+
+.harness-facts dd {
+  margin: 0;
+}
+
+.code-view,
+.code-editor pre,
+.code-editor textarea {
+  margin: 0;
+  padding: 12px 14px;
+  font: 13px / 1.55 var(--mono);
+  tab-size: 4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.code-view {
+  max-height: 32em;
+  overflow: auto;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+/* The textarea's text is transparent over the same text highlighted, so only its caret shows. */
+.code-editor {
+  position: relative;
+  min-height: 24em;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.code-editor pre {
+  pointer-events: none;
+}
+
+.code-editor textarea {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  resize: none;
+  border: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--text);
+}
+
+.py-keyword {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.py-string {
+  color: var(--success);
+}
+
+.py-comment {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.py-decorator {
+  color: var(--warning);
+}
+
+.py-number {
+  color: var(--info);
+}
+
+.python-error {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font: 12px / 1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.upload-field {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 12px;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.upload-field input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.tool-card {
+  margin-bottom: 12px;
+}
+
+.tool-card h3 {
+  margin: 0;
+}
+
+.secret-list {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.secret-list li,
+.secret-row,
+.harness-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.harness-section {
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.harness-section legend {
+  padding: 0 6px;
+  font-weight: 600;
+}
+
+.harness-order {
+  margin: 12px 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.harness-order li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  cursor: grab;
+}
+
+.harness-order li.dragging {
+  opacity: 0.5;
+}
+
+.harness-order-name {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tool-list {
+  margin: 0 0 12px;
+}
+
+.example-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 12px;
+}
+
+.example-grid h3 {
+  margin: 0 0 8px;
+}
+
+.chat-message pre.chat-step {
+  font: 12px / 1.5 var(--mono);
+}

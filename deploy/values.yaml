@@ -37,8 +37,12 @@ images:
   api: mlp-api
   # Runs snippets under gVisor; Python only, with the packages the image pins.
   sandbox: mlp-sandbox
-  # The Endpoint Proxy: Python with httpx and OpenTelemetry, no torch.
+  # The Endpoint Proxy: Python with httpx, OpenTelemetry, PydanticAI and MCP, no torch.
   proxy: mlp-proxy
+  # Runs Harness code under gVisor, with internet; built like the Sandbox's image.
+  runner: mlp-runner
+  # The web search the Web search Harness uses, unmodified (AGPL-3.0); only the Runner reaches it.
+  searxng: searxng/searxng:2026.11.20-cd6d28091
   # Runs every Pipeline step but training, on the vLLM image, as `distill` and `evaluate` serve
   # models with it.
   stages: mlp-stages
@@ -59,6 +63,8 @@ ports:
   api: 8000
   sandbox: 8090
   proxy: 8010
+  runner: 8030
+  searxng: 8080
   gpuReporter: 8020
   webui: 8080
   postgres: 5432
@@ -83,6 +89,8 @@ modelCachePvc: model-cache
 modelCacheHostPath: /var/lib/mlp/model-cache
 # Memory of a Sandbox replica beyond its snippets' own: the server and gVisor.
 sandboxServerMemoryMb: 512
+# The Runner's memory, for every Harness's processes, each up to settings.harness_memory_mb.
+runnerMemoryMb: 16384
 # When `mlflow gc` purges what was deleted in MLflow, as cron.
 mlflowGcSchedule: "0 3 * * *"
 # install.sh prunes the BuildKit cache down to this size after building.
@@ -147,6 +155,12 @@ settings:
   sandbox_replicas: 1
   # Each replica runs this many snippets at once.
   sandbox_cpus_per_replica: 2
+  # The Runner keeps this many processes per Harness, so parallel requests call it at once; each
+  # call may take this long and each process this much memory.
+  runner_processes_per_harness: 4
+  harness_prepare_check_timeout_seconds: 2
+  harness_tool_timeout_seconds: 60
+  harness_memory_mb: 512
   model_cache_size: 200Gi
   model_cache_high_water_mark: 0.9
   object_store_size: 100Gi

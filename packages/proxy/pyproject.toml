@@ -9,6 +9,9 @@ dependencies = [
     "httpx2>=2.13.1",
     "opentelemetry-sdk",
     "opentelemetry-exporter-otlp-proto-http",
+    "mcp>=2.3",
+    "pydantic-ai-slim[openai]",
+    "openai<3",
 ]
 
 [tool.uv.sources]

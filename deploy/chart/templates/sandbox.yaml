@@ -53,7 +53,8 @@ spec:
             tcpSocket:
               port: {{ .Values.ports.sandbox }}
 ---
-# Only Pipeline steps reach the Sandbox, and snippets reach nothing: there's no egress rule.
+# Only Pipeline steps and the Runner's Python Harness reach the Sandbox, and snippets reach
+# nothing: there's no egress rule.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -73,5 +74,8 @@ spec:
             matchExpressions:
               - key: workflows.argoproj.io/workflow
                 operator: Exists
+        - podSelector:
+            matchLabels:
+              app: runner
       ports:
         - port: {{ .Values.ports.sandbox }}

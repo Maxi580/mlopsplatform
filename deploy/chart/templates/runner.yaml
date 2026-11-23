@@ -1,0 +1,109 @@
+# The Runner: runs every Harness's code in processes of its own under gVisor, with internet, and
+# serves it to the Endpoint Proxy over MCP; the API loads Harnesses into it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: runner
+spec:
+  selector:
+    app: runner
+  ports:
+    - port: {{ .Values.ports.runner }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runner
+spec:
+  replicas: 1
+  # Harnesses are loaded by the API again after a restart, so the old pod goes first.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: runner
+  template:
+    metadata:
+      labels:
+        app: runner
+      annotations:
+        checksum/settings: {{ .Values.settings | toJson | sha256sum }}
+    spec:
+      runtimeClassName: gvisor
+      # Harness code gets no Kubernetes credentials.
+      automountServiceAccountToken: false
+      containers:
+        - name: runner
+          image: {{ .Values.images.runner }}:{{ required "images.tag is set by install.sh" .Values.images.tag }}
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: platform-settings
+          env:
+            - name: UVICORN_PORT
+              value: {{ .Values.ports.runner | quote }}
+            # Where the built-in Harnesses search the web and run the model's code.
+            - name: SEARXNG_URL
+              value: http://searxng.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ports.searxng }}
+            - name: SANDBOX_URL
+              value: http://sandbox.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ports.sandbox }}
+          resources:
+            requests:
+              cpu: 1
+              memory: 1Gi
+            limits:
+              memory: {{ .Values.runnerMemoryMb }}Mi
+          ports:
+            - containerPort: {{ .Values.ports.runner }}
+          readinessProbe:
+            tcpSocket:
+              port: {{ .Values.ports.runner }}
+---
+# Only the Endpoint Proxy and the API reach the Runner; Harness code reaches the internet, DNS,
+# SearXNG and the Sandbox, but nothing else inside the cluster or the machine's network.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runner
+spec:
+  podSelector:
+    matchLabels:
+      app: runner
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: proxy
+        - podSelector:
+            matchLabels:
+              app: api
+      ports:
+        - port: {{ .Values.ports.runner }}
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              app: searxng
+      ports:
+        - port: {{ .Values.ports.searxng }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: sandbox
+      ports:
+        - port: {{ .Values.ports.sandbox }}

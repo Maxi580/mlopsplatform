@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { LOGGED_OUT_EVENT } from "./api";
 import ChatPage from "./chat/ChatPage";
+import HarnessesPage from "./harnesses/HarnessesPage";
+import HarnessPage from "./harnesses/HarnessPage";
 import LoginPage from "./login/LoginPage";
 import NewPipelinePage from "./pipelines/NewPipelinePage";
 import PipelinesPage from "./pipelines/PipelinesPage";
@@ -34,6 +36,8 @@ export default function App() {
         <Route path="/storage" element={<StoragePage />} />
         <Route path="/serving" element={<ServingPage />} />
         <Route path="/serving/:name" element={<EndpointStatsPage />} />
+        <Route path="/harnesses" element={<HarnessesPage />} />
+        <Route path="/harnesses/:name" element={<HarnessPage />} />
         <Route path="/chat" element={<ChatPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

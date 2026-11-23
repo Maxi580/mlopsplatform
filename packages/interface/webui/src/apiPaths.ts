@@ -48,3 +48,10 @@ export const endpointRequests = (name: string, query: string) =>
 export const endpointRequest = (name: string, traceId: string) =>
   `/endpoints/${name}/requests/${traceId}`;
 export const JUDGE = "/judge";
+export const endpointHarnesses = (name: string) => `${endpointByName(name)}/harnesses`;
+export const HARNESSES = "/harnesses";
+export const HARNESS_GUIDE = "/harnesses/guide";
+export const HARNESS_TEMPLATE = "/harnesses/template";
+export const harnessByName = (name: string) => `/harnesses/${name}`;
+export const restoreHarness = (name: string) => `${harnessByName(name)}/restore`;
+export const harnessFailedCalls = (name: string) => `${harnessByName(name)}/failed-calls`;

@@ -14,6 +14,7 @@ const endpoint = (name: string, status = "running", judge = false): Endpoint => 
   url: ENDPOINT_URL,
   key: `key-of-${name}`,
   created_at: "2026-10-02T08:30:00+00:00",
+  spec: { model: "hf:Qwen/Qwen3-0.6B@abc" },
   stats: null,
   judge,
   judging: { judged: false, every: 10, max_per_hour: 60 },
@@ -27,9 +28,9 @@ const ENDPOINTS = [
 
 const chunk = (delta: object) => `data: ${JSON.stringify({ choices: [{ index: 0, delta }] })}\n\n`;
 
-/** Answers the Web UI's requests: the Endpoint list, and the chat streamed in the parts given;
- * records every call. */
-function fakeEndpoint(parts: string[]) {
+/** Answers the Web UI's requests: the Endpoint list, and the chat streamed in the parts given,
+ * with the headers and status given; records every call. */
+function fakeEndpoint(parts: string[], answer: { status?: number; headers?: object } = {}) {
   const calls: { url: string; init: RequestInit }[] = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     calls.push({ url, init });
@@ -42,7 +43,8 @@ function fakeEndpoint(parts: string[]) {
           controller.close();
         },
       });
-      return new Response(stream, { headers: { "x-mlp-trace-id": "tr-1" } });
+      const headers = { "x-mlp-trace-id": "tr-1", ...answer.headers };
+      return new Response(stream, { status: answer.status ?? 200, headers });
     }
     if (url === `${ENDPOINT_PATH}/feedback`) return new Response(init.body as string);
     return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 });
@@ -183,4 +185,58 @@ test("a new chat or another Endpoint clears the history", async () => {
   await user.selectOptions(screen.getByRole("combobox", { name: "Endpoint" }), "other");
 
   expect(screen.queryByText("Hi!")).not.toBeInTheDocument();
+});
+
+const step = (name: string, step: object) =>
+  `event: ${name}
+data: ${JSON.stringify({ choices: [], mlp_step: step })}
+
+`;
+
+test("an answer's tool calls and Subagents fold above it, and a skipped Harness warns", async () => {
+  const user = userEvent.setup();
+  fakeEndpoint(
+    [
+      step("tool_call", { type: "tool_call", name: "run_python", arguments: '{"code": "1+1"}' }),
+      step("tool_result", { type: "tool_result", name: "run_python", content: "2" }),
+      step("subagent_start", { type: "subagent_start", role: "researcher" }),
+      `${chunk({ content: "It is 2." })}data: [DONE]
+
+`,
+    ],
+    { headers: { "x-mlp-harness-warning": "guard: check failed: timed out after 2 s" } },
+  );
+  renderApp("/chat");
+  await pick(user, "chat");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "What is 1+1?");
+  await user.click(screen.getByRole("button", { name: /Send/ }));
+
+  const chat = screen.getByRole("region", { name: "Chat" });
+  expect(await within(chat).findByText("It is 2.")).toBeInTheDocument();
+  expect(within(chat).getByText("3 steps")).toBeInTheDocument();
+  expect(within(chat).getByText('→ run_python({"code": "1+1"})')).toBeInTheDocument();
+  expect(within(chat).getByText("← run_python: 2")).toBeInTheDocument();
+  expect(within(chat).getByText("Subagent (researcher) started")).toBeInTheDocument();
+  expect(within(chat).getByText(/guard: check failed: timed out after 2 s/)).toHaveClass(
+    "banner",
+    "warning",
+  );
+});
+
+test("an answer a Harness blocked shows why as the answer's error", async () => {
+  const user = userEvent.setup();
+  const blocked = {
+    error: { type: "harness_block", message: "Harness guard blocked the answer: rude" },
+  };
+  fakeEndpoint([JSON.stringify(blocked)], { status: 422 });
+  renderApp("/chat");
+  await pick(user, "chat");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Be rude.");
+  await user.click(screen.getByRole("button", { name: /Send/ }));
+
+  const chat = screen.getByRole("region", { name: "Chat" });
+  expect(
+    await within(chat).findByText("Harness guard blocked the answer: rude"),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("");
 });

@@ -145,6 +145,7 @@ build_images() {
   build_image api "$ROOT" "$ROOT/packages/api/Dockerfile"
   build_image sandbox "$ROOT" "$ROOT/packages/sandbox/Dockerfile"
   build_image proxy "$ROOT" "$ROOT/packages/proxy/Dockerfile"
+  build_image runner "$ROOT" "$ROOT/packages/runner/Dockerfile"
   build_image stages "$ROOT" "$ROOT/packages/stages/Dockerfile"     --build-arg PYTHON_IMAGE="$(value .images.vllm)" --build-arg STAGES_EXTRA=evaluate \
     --build-arg BFCL_VERSION="$(value .versions.bfcl)"
   build_image trainerHf "$ROOT" "$ROOT/packages/stages/Dockerfile" --build-arg STAGES_EXTRA=hf
@@ -181,6 +182,8 @@ create_credentials() {
     --from-literal=s3SecretKey="$(openssl rand -hex 24)" \
     --from-literal=jwtSecret="$(openssl rand -hex 32)"
   credential() { kubectl -n "$platform" get secret mlp-credentials -o "jsonpath={.data.$1}" | base64 -d; }
+  # Added to credentials from before Harnesses: the Endpoint Proxy's token for the API.
+  [[ -n $(credential internalToken) ]] || kubectl -n "$platform" patch secret mlp-credentials     -p "{\"stringData\":{\"internalToken\":\"$(openssl rand -hex 32)\"}}"
 
   kubectl -n "$kubeflow" create secret generic mlpipeline-minio-artifact --dry-run=client -o yaml \
     --from-literal=accesskey="$(credential s3AccessKey)" --from-literal=secretkey="$(credential s3SecretKey)" \
@@ -289,7 +292,7 @@ install_kueue() {
 }
 
 install_platform_chart() {
-  log "Installing the platform chart (API, Sandbox, Endpoint Proxy, Web UI, Postgres, TLS, routes)"
+  log "Installing the platform chart (API, Sandbox, Runner, SearXNG, Endpoint Proxy, Web UI, Postgres, TLS, routes)"
   helm upgrade --install mlp "$ROOT/deploy/chart" --namespace "$(value .namespaces.platform)" \
     -f "$VALUES" --set images.tag="$TAG" --set settings.gpu_count="$GPU_COUNT" \
     --set settings.gpu_sharing="$GPU_SHARING" --set gpuQuota="$(( GPU_COUNT * GPU_SLICES ))" --wait --timeout 10m

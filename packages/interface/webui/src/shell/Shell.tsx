@@ -9,6 +9,7 @@ import {
   Server,
   UserRound,
   Workflow,
+  Wrench,
 } from "lucide-react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { callApi, useApi } from "../api";
@@ -42,6 +43,9 @@ export default function Shell() {
           </NavLink>
           <NavLink to="/serving">
             <Server size={18} /> Serving
+          </NavLink>
+          <NavLink to="/harnesses">
+            <Wrench size={18} /> Harnesses
           </NavLink>
           <NavLink to="/chat">
             <MessageSquare size={18} /> Chat

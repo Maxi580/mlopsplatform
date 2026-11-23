@@ -8,6 +8,7 @@ from mlp_api.auth.session import issue_step_token
 from mlp_api.datasets.registry import delete_dataset_version, list_datasets, upload_dataset_version
 from mlp_api.endpoints.lifecycle import delete_endpoint, list_endpoints, stop_endpoint
 from mlp_api.gpu_usage.machines import find_gpu
+from mlp_api.harnesses.registry import delete_harness, list_harnesses
 from mlp_api.judge.settings import judge_settings
 from mlp_api.model_cache.downloads import preview_downloads
 from mlp_api.model_cache.janitor import make_room_for_downloads
@@ -224,17 +225,22 @@ def clean_up_smoke_tests(state) -> None:
                 stop_endpoint(engine, state.cluster, found["name"])
             delete_endpoint(state, found["name"])
 
-        # 2. Judging as it was, if its judge case never got to switch it back.
+        # 2. Its test Harnesses, which only its Endpoints used.
+        for found in list_harnesses(engine):
+            if found["name"].startswith(prefix):
+                delete_harness(state, found["name"])
+
+        # 3. Judging as it was, if its judge case never got to switch it back.
         if config.SMOKE_TEST_JUDGE_CASE in row.request:
             restore_judging(state, row.request[config.SMOKE_TEST_JUDGE_CASE])
 
-        # 3. Its Datasets.
+        # 4. Its Datasets.
         for dataset in list_datasets(engine):
             if dataset["name"].startswith(prefix):
                 for found in dataset["versions"]:
                     delete_dataset_version(engine, object_store, dataset["name"], found["version"])
 
-        # 4. Its Model Versions with their files, then their Registered Models.
+        # 5. Its Model Versions with their files, then their Registered Models.
         names = set()
         for found in model_registry.model_versions():
             if found.name.startswith(prefix):
@@ -245,10 +251,10 @@ def clean_up_smoke_tests(state) -> None:
         for name in sorted(names):
             model_registry.delete_registered_model(name)
 
-        # 5. The Checkpoints its failed or interrupted Phases kept.
+        # 6. The Checkpoints its failed or interrupted Phases kept.
         object_store.delete_all(object_store.bucket, f"{config.CHECKPOINTS_PREFIX}{row.id}/")
 
-        # 6. Marked, as set_pipeline only changes unfinished Pipelines.
+        # 7. Marked, as set_pipeline only changes unfinished Pipelines.
         with engine.begin() as connection:
             connection.execute(
                 update(pipeline).where(pipeline.c.id == row.id).values(cleaned_up=True)

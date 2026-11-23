@@ -7,10 +7,12 @@ from fastapi.testclient import TestClient
 from mlp_api.app import app
 from mlp_api.auth.account import set_password
 from mlp_api.endpoints.environment import EndpointEnvironment
+from mlp_api.harnesses.runner import HarnessCodeError
 from mlp_api.models.mlflow import ModelVersion
 from mlp_api.pipelines.cluster import KubeflowRun
 from mlp_api.pipelines.compiler import StepEnvironment
 from mlp_core import api_paths, config
+from mlp_runner import harness_process
 
 PASSWORD = "correct horse battery staple"
 # What every Endpoint answers a chat request with in tests.
@@ -19,6 +21,7 @@ CHAT_ANSWER = {
     "choices": [{"index": 0, "message": {"role": "assistant", "content": "Hi!"}}],
 }
 JWT_SECRET = "test-jwt-secret-of-at-least-32-bytes"
+INTERNAL_TOKEN = "test-internal-token"
 
 
 @pytest.fixture
@@ -26,6 +29,8 @@ def platform_database(settings_configmap_env, tmp_path, monkeypatch):
     database = tmp_path / "platform.db"
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database}")
     monkeypatch.setenv("JWT_SECRET", JWT_SECRET)
+    monkeypatch.setenv("INTERNAL_TOKEN", INTERNAL_TOKEN)
+    monkeypatch.setenv("RUNNER_URL", "http://runner.mlp.test:8030")
     monkeypatch.setenv("S3_ENDPOINT_URL", "http://seaweedfs.test:8333")
     monkeypatch.setenv("S3_BUCKET", "platform")
     monkeypatch.setenv("MLFLOW_URL", "http://mlflow.test")
@@ -39,6 +44,8 @@ def platform_database(settings_configmap_env, tmp_path, monkeypatch):
     monkeypatch.setenv("MODEL_CACHE_PVC", "model-cache")
     monkeypatch.setenv("API_URL", "http://api.mlp.test:8000")
     monkeypatch.setenv("SANDBOX_URL", "http://sandbox.mlp.test:8090")
+    # Read by the built-in Harnesses, which the fake Runner loads in this process.
+    monkeypatch.setenv("SEARXNG_URL", "http://searxng.mlp.test:8080")
     monkeypatch.setenv("PLATFORM_NAMESPACE", "mlp")
     monkeypatch.setenv("DOMAIN", "platform.test")
     monkeypatch.setenv("VLLM_IMAGE", "vllm/vllm-openai:real")
@@ -451,6 +458,8 @@ class FakeCluster:
     def __init__(self):
         self.secrets = {}
         self.secret_created = {}
+        # Harness name -> its Harness Secrets.
+        self.harness_secret_values = {}
         self.runs = {}
         self.terminated = []
         self.deleted_runs = []
@@ -469,6 +478,8 @@ class FakeCluster:
         # Each request sent to an Endpoint's Service directly, and what an Endpoint answers it.
         self.asked = []
         self.answers = {}
+        # Endpoint name -> the tags the Endpoint Proxy gives its Request Traces.
+        self.trace_tags = {}
         # Machine -> what its reporter answers, and the slices its pods hold.
         self.gpu_readings = {}
         self.gpu_slices = {}
@@ -478,6 +489,15 @@ class FakeCluster:
 
     def machine_gpu_slices(self):
         return self.gpu_slices
+
+    def harness_secrets(self, name):
+        return dict(self.harness_secret_values.get(name, {}))
+
+    def set_harness_secrets(self, name, values):
+        if values:
+            self.harness_secret_values[name] = dict(values)
+        else:
+            self.harness_secret_values.pop(name, None)
 
     def create_secret(self, name, values):
         self.secrets[name] = values
@@ -545,8 +565,9 @@ class FakeCluster:
         self.chat_requests.append((name, request, experiment_id))
         trace_id = f"tr-{name}-{len(self.chat_requests)}"
         sent = {"model": name, **request}
+        answer, tags = self.answers.get(name, CHAT_ANSWER), self.trace_tags.get(name)
         record_request_trace(
-            self.model_registry, experiment_id, trace_id, datetime.now(UTC), 0.5, sent, CHAT_ANSWER
+            self.model_registry, experiment_id, trace_id, datetime.now(UTC), 0.5, sent, answer, tags
         )
         return trace_id
 
@@ -558,6 +579,50 @@ def cluster(api, model_registry):
     return api.app.state.cluster
 
 
+class FakeRunner:
+    """Loads Harness code in this process as the Runner's processes would, and records it."""
+
+    def __init__(self):
+        # Harness name -> its code, secrets and version; and whether the Runner answers at all.
+        self.harnesses = {}
+        self.reachable = True
+
+    def loaded(self):
+        self.refuse_unreachable()
+        return {name: loaded["version"] for name, loaded in self.harnesses.items()}
+
+    def load(self, name, code, secrets, version):
+        self.refuse_unreachable()
+        namespace = {"__name__": "harness_code"}
+        try:
+            exec(compile(code, harness_process.HARNESS_FILE, "exec"), namespace)
+            functions = [
+                harness_process.described(found, value)
+                for found, value in namespace.items()
+                if callable(value) and getattr(value, "harness_role", None)
+            ]
+            if not functions:
+                raise ValueError("The file has no @prepare, @tool or @check function")
+        except Exception as error:
+            raise HarnessCodeError(harness_process.python_error(error)) from None
+        self.harnesses[name] = {"code": code, "secrets": secrets, "version": version}
+        return functions
+
+    def stop(self, name):
+        self.refuse_unreachable()
+        self.harnesses.pop(name, None)
+
+    def refuse_unreachable(self):
+        if not self.reachable:
+            raise RuntimeError("The Runner did not answer: connection refused")
+
+
+@pytest.fixture
+def runner(api):
+    api.app.state.runner = FakeRunner()
+    return api.app.state.runner
+
+
 @pytest.fixture
 def model_cache(api, tmp_path):
     """The Model Cache, empty until a test writes into it."""
@@ -566,6 +631,6 @@ def model_cache(api, tmp_path):
 
 
 @pytest.fixture
-def logged_in_api(api, hugging_face, object_store, model_registry, cluster, model_cache):
+def logged_in_api(api, hugging_face, object_store, model_registry, cluster, model_cache, runner):
     api.post(api_paths.LOGIN, json={"password": PASSWORD})
     return api

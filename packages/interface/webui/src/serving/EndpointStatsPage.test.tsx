@@ -174,7 +174,13 @@ test("an unreachable Endpoint says why it has no live values", async () => {
 test("the stats page shows the running Endpoint's URL and key to copy", async () => {
   const user = userEvent.setup();
   const url = "https://platform.test/serving/0123456789abcdef0123456789abcdef/v1";
-  const chat = { name: "chat", status: "running", url, key: "key-of-chat" } as Endpoint;
+  const chat = {
+    name: "chat",
+    status: "running",
+    url,
+    key: "key-of-chat",
+    spec: { model: "hf:Qwen/Qwen3-0.6B@abc" },
+  } as Endpoint;
   const stopped = { ...chat, status: "stopped", url: "https://platform.test/serving/old/v1" };
   fakeApi({ ...routes, "GET /endpoints": [200, [chat, stopped]] });
   renderApp("/serving/chat");
@@ -204,6 +210,7 @@ const row = (id: string, overrides: Partial<RequestTrace> = {}): RequestTrace =>
   max_tokens: null,
   source: "api",
   status: "ok",
+  harness_status: null,
   rating: null,
   judge_score: null,
   prompt_preview: "What's the weather in Rome?",
@@ -311,4 +318,48 @@ test("the average judge score chart shows the scores per bucket", async () => {
   expect(within(scores.closest("figure")!).getByText("Score").closest("div")).toHaveTextContent(
     "3.5 / 5",
   );
+});
+
+test("an Endpoint's page shows the tools it offers, how to call it, and changes its Harnesses", async () => {
+  const user = userEvent.setup();
+  const url = "https://platform.test/serving/0123456789abcdef0123456789abcdef/v1";
+  const spec = {
+    model: "hf:Qwen/Qwen3-0.6B@abc",
+    harnesses: ["python"],
+    system_prompt: "Be brief.",
+  };
+  const chat = { name: "chat", status: "running", url, key: "key-of-chat", spec } as Endpoint;
+  const python = {
+    name: "python",
+    description: "Runs Python.",
+    functions: [{ name: "run_python", role: "tool", description: "Runs Python code." }],
+    endpoints: ["chat"],
+  };
+  const search = { ...python, name: "web-search", description: "Searches the web.", functions: [] };
+  const calls = fakeApi({
+    ...routes,
+    "GET /endpoints": [200, [chat]],
+    "GET /harnesses": [200, [python, search]],
+    "PUT /endpoints/chat/harnesses": [
+      422,
+      { detail: "Harness web-search and python both offer a tool x" },
+    ],
+  });
+  renderApp("/serving/chat");
+
+  const panel = (await screen.findByRole("heading", { name: "Use this Endpoint" })).closest(
+    "section",
+  )!;
+  expect(await within(panel).findByText("run_python")).toBeInTheDocument();
+  expect(within(panel).getByText("Runs Python code.", { exact: false })).toBeInTheDocument();
+  expect(within(panel).getAllByText(/get_time/).length).toBeGreaterThan(0);
+  await user.selectOptions(screen.getByRole("combobox", { name: "Harness to add" }), "web-search");
+  await user.click(screen.getByRole("button", { name: /^Add/ }));
+  await user.click(screen.getByRole("button", { name: /^Save/ }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("both offer a tool x");
+  const sent = calls.find((call) => call.route === "PUT /endpoints/chat/harnesses")?.body;
+  expect(sent.harnesses).toEqual(["python", "web-search"]);
+  expect(sent.system_prompt).toBe("Be brief.");
+  expect(sent.harness_limits.model_calls).toBe(150);
 });

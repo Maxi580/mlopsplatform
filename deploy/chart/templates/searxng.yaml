@@ -1,0 +1,76 @@
+# SearXNG, unmodified (AGPL-3.0): the web search behind the Web search Harness, answering JSON.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: searxng
+data:
+  settings.yml: |
+    use_default_settings: true
+    server:
+      # Only the Runner calls it, so no rate limiter; the key signs nothing users keep.
+      secret_key: {{ randAlphaNum 32 | quote }}
+      limiter: false
+      image_proxy: false
+    search:
+      formats: [html, json]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: searxng
+spec:
+  selector:
+    app: searxng
+  ports:
+    - port: {{ .Values.ports.searxng }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: searxng
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: searxng
+  template:
+    metadata:
+      labels:
+        app: searxng
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: searxng
+          image: {{ .Values.images.searxng }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: {{ .Values.ports.searxng }}
+          volumeMounts:
+            - name: settings
+              mountPath: /etc/searxng/settings.yml
+              subPath: settings.yml
+          readinessProbe:
+            tcpSocket:
+              port: {{ .Values.ports.searxng }}
+      volumes:
+        - name: settings
+          configMap:
+            name: searxng
+---
+# Only the Runner searches; SearXNG itself asks the search engines on the internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: searxng
+spec:
+  podSelector:
+    matchLabels:
+      app: searxng
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: runner
+      ports:
+        - port: {{ .Values.ports.searxng }}

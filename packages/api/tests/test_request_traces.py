@@ -151,6 +151,7 @@ def test_a_request_row_holds_its_breakdown_tags_and_prompt_start(
         "max_tokens": 256,
         "source": "chat",
         "status": "ok",
+        "harness_status": None,
         "rating": "up",
         "judge_score": 4.0,
         "prompt_preview": QUESTION[:80],
@@ -180,6 +181,7 @@ def test_requests_are_newest_or_slowest_first_in_pages_of_50(
     [
         ({"source": "chat"}, ("tag.source", "=", "chat")),
         ({"status": "error"}, ("tag.status", "=", "error")),
+        ({"harness_status": "retried"}, ("tag.harness_status", "=", "retried")),
         ({"rating": "down"}, ("tag.rating", "=", "down")),
         ({"rating": "none"}, ("tag.rating", "IS NULL", None)),
         ({"score_min": 3}, ("feedback.judge", ">=", 3)),
@@ -217,7 +219,14 @@ def test_the_filters_find_the_matching_requests(logged_in_api, chat, model_regis
 
 
 @pytest.mark.parametrize(
-    "filters", [{"source": "cli"}, {"rating": "meh"}, {"score_min": 6}, {"order": "name"}]
+    "filters",
+    [
+        {"source": "cli"},
+        {"rating": "meh"},
+        {"score_min": 6},
+        {"order": "name"},
+        {"harness_status": "fine"},
+    ],
 )
 def test_filters_take_only_known_values(logged_in_api, chat, filters):
     url = api_paths.ENDPOINT_REQUESTS.format(name="chat")

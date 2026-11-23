@@ -27,6 +27,7 @@ import {
 } from "./endpoint";
 import LineChart, { type ChartSeries } from "./LineChart";
 import RequestsList from "./RequestsList";
+import { EndpointHarnessesForm, UseEndpointPanel } from "./UseEndpointPanel";
 
 type Span = keyof typeof ENDPOINT_HISTORY_SPANS;
 type Chart = {
@@ -144,7 +145,8 @@ export default function EndpointStatsPage() {
   const history = useApi<EndpointHistory>(endpointHistory(name, span), refreshMs);
   const stats = useApi<EndpointStats>(endpointStats(name), ENDPOINT_STATS_REFRESH_MS);
   // A stopped Endpoint keeps its row, and its name may be running again.
-  const endpoint = useApi<Endpoint[]>(ENDPOINTS).data?.find(
+  const endpoints = useApi<Endpoint[]>(ENDPOINTS);
+  const endpoint = endpoints.data?.find(
     (found) => found.name === name && found.status !== "stopped",
   );
   const values = stats.data && statsValues(stats.data);
@@ -204,6 +206,16 @@ export default function EndpointStatsPage() {
       )}
 
       <RequestsList name={name} />
+
+      {endpoint && (
+        <>
+          <UseEndpointPanel endpoint={endpoint} />
+          <section className="storage-section">
+            <h2>Harnesses</h2>
+            <EndpointHarnessesForm endpoint={endpoint} onSaved={endpoints.reload} />
+          </section>
+        </>
+      )}
 
       <section className="storage-section">
         <h2>Live values</h2>

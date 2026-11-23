@@ -15,6 +15,7 @@ export type Endpoint = {
   // The Endpoint Key: the bearer token its URL takes.
   key: string;
   created_at: string;
+  spec: EndpointSpec;
   // The Judge, which the API runs while judging is enabled; users don't start or stop it.
   judge: boolean;
   // Whether the Judge scores every `every`th answer, at most `max_per_hour`.
@@ -24,6 +25,15 @@ export type Endpoint = {
 };
 
 export type Judging = { judged: boolean; every: number; max_per_hour: number };
+
+// What the Endpoint Proxy runs around an Endpoint's model; changeable while it runs.
+export type HarnessOptions = {
+  system_prompt: string;
+  harnesses: string[];
+  harness_limits: Record<string, number>;
+};
+// The pinned spec it serves; options at their default are left out.
+export type EndpointSpec = Partial<HarnessOptions> & { model: string; tool_parser?: string };
 
 export type EndpointStatsSummary = {
   running: number;
@@ -88,6 +98,8 @@ export type RequestTrace = {
   max_tokens: number | null;
   source: string | null;
   status: string | null;
+  // The worst outcome of its Harness calls, for an Endpoint with Harnesses.
+  harness_status: string | null;
   rating: "up" | "down" | null;
   judge_score: number | null;
   prompt_preview: string | null;

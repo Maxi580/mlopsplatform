@@ -35,9 +35,13 @@ class FakeApi(BaseHTTPRequestHandler):
         else:
             self.answer(200 if self.headers["Authorization"] == f"Bearer {TOKEN}" else 401, None)
 
-    # Presigned part uploads, which carry no login.
+    # API routes answer from `answers`; anything else is a presigned part upload, without login.
     def do_PUT(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path in self.server.answers:
+            self.server.received.append((self.path, json.loads(body)))
+            self.answer(*self.server.answers[self.path])
+            return
         self.server.parts.append((self.path, self.headers["Authorization"], body))
         self.answer(200, b"")
 

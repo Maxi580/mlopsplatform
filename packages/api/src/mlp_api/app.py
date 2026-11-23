@@ -14,6 +14,7 @@ from mlp_api import (
     datasets_routes,
     endpoints_routes,
     gpu_usage_routes,
+    harnesses_routes,
     health_routes,
     judge_routes,
     model_cache_routes,
@@ -24,6 +25,8 @@ from mlp_api import (
     storage_routes,
 )
 from mlp_api.auth.session import require_login
+from mlp_api.harnesses.registry import seed_built_in_harnesses
+from mlp_api.harnesses.runner import Runner
 from mlp_api.judge.judging import judge_forever
 from mlp_api.model_cache.janitor import evict_forever
 from mlp_api.models.mlflow import MLflow
@@ -44,6 +47,8 @@ async def lifespan(app: FastAPI):
     app.state.object_store = ObjectStore()
     app.state.model_registry = MLflow()
     app.state.jwt_secret = os.environ["JWT_SECRET"]
+    app.state.internal_token = os.environ[config.INTERNAL_TOKEN_ENV]
+    app.state.runner = Runner()
     # In memory per client IP, which works because the API runs as one replica.
     app.state.failed_logins = defaultdict(list)
     # Endpoint name -> its previous `/metrics` reading, its day Run of the Stats History, and the
@@ -60,6 +65,7 @@ async def lifespan(app: FastAPI):
     app.state.engine = create_engine(os.environ["DATABASE_URL"])
     create_tables(app.state.engine)
     fail_unsubmitted_pipelines(app.state.engine)
+    seed_built_in_harnesses(app.state.engine)
     stop = threading.Event()
     for loop in (reconcile_forever, evict_forever, judge_forever):
         threading.Thread(target=loop, args=(app.state, stop), daemon=True).start()
@@ -76,6 +82,7 @@ app.include_router(checkpoints_routes.router)
 app.include_router(datasets_routes.router)
 app.include_router(endpoints_routes.router)
 app.include_router(gpu_usage_routes.router)
+app.include_router(harnesses_routes.router)
 app.include_router(health_routes.router)
 app.include_router(judge_routes.router)
 app.include_router(model_cache_routes.router)

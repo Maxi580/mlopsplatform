@@ -17,6 +17,7 @@ class RequestFilters(BaseModel):
     to: datetime | None = None
     source: Literal[config.REQUEST_SOURCES] | None = None
     status: Literal["ok", "error"] | None = None
+    harness_status: Literal[config.HARNESS_STATUSES] | None = None
     rating: Literal[(*config.FEEDBACK_RATINGS, "none")] | None = None
     score_min: int | None = JudgeScore
     score_max: int | None = JudgeScore
@@ -55,7 +56,7 @@ def request_clauses(filters: RequestFilters) -> list[tuple[str, str, int | str |
         clauses.append(("trace.timestamp_ms", ">=", round_ms(filters.from_)))
     if filters.to:
         clauses.append(("trace.timestamp_ms", "<=", round_ms(filters.to)))
-    for tag in ("source", "status"):
+    for tag in ("source", "status", config.HARNESS_STATUS_TAG):
         if getattr(filters, tag):
             clauses.append((f"tag.{tag}", "=", getattr(filters, tag)))
     if filters.rating == "none":
@@ -88,6 +89,7 @@ def request_row(trace: dict, experiment_id: str) -> dict:
         **{key: vllm.get(name) for key, name in config.REQUEST_TRACE_ATTRIBUTES.items()},
         "source": tags.get("source"),
         "status": tags.get("status"),
+        "harness_status": tags.get(config.HARNESS_STATUS_TAG),
         "rating": tags.get(config.RATING),
         "judge_score": float(score) if score else None,
         "prompt_preview": prompt_preview(root.get(config.MLFLOW_SPAN_INPUTS) or {}),

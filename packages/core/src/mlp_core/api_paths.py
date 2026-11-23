@@ -49,3 +49,13 @@ ENDPOINT_JUDGING = "/endpoints/{name}/judging"
 JUDGE = "/judge"
 # Under an Endpoint's own URL and opened by its Endpoint Key; its route goes to the API.
 ENDPOINT_FEEDBACK = "/serving/{uuid}/v1/feedback"
+HARNESSES = "/harnesses"
+HARNESS_GUIDE = "/harnesses/guide"
+HARNESS_TEMPLATE = "/harnesses/template"
+HARNESS = "/harnesses/{name}"
+RESTORE_HARNESS = "/harnesses/{name}/restore"
+HARNESS_OVERVIEW = "/harnesses/{name}/overview"
+HARNESS_FAILED_CALLS = "/harnesses/{name}/failed-calls"
+ENDPOINT_HARNESSES = "/endpoints/{name}/harnesses"
+# Only the Endpoint Proxy posts here, with the internal token.
+HARNESS_CALLS = "/harness-calls"

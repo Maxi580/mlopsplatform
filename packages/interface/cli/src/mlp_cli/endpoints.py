@@ -8,10 +8,16 @@ from mlp_core import api_paths, config
 
 app = typer.Typer()
 
+HarnessOption = Annotated[
+    list[str] | None, typer.Option("--harness", help="A Harness to run around the model, in order")
+]
+SystemPromptOption = Annotated[str | None, typer.Option(help="Put before every chat's messages")]
+
 
 @app.callback(invoke_without_command=True)
 def endpoints(context: typer.Context) -> None:
-    """List Endpoints with model, status and URL; start, stop, restart, delete them or show keys."""
+    """List Endpoints with model, status and URL; start, stop, restart, delete them, set their
+    Harnesses or show keys."""
     if context.invoked_subcommand:
         return
     # 1. Every Endpoint, stopped ones included, from the API.
@@ -48,6 +54,8 @@ def start(
             f"gpu_memory_utilization: {config.VLLM_GPU_SHARE_HINT}",
         ),
     ] = None,
+    harness: HarnessOption = None,
+    system_prompt: SystemPromptOption = None,
 ) -> None:
     """Start an Endpoint serving the model; it shows `waiting for GPU` while none is free."""
     # 1. The serving options, their values read as YAML so numbers and booleans keep their type.
@@ -57,6 +65,10 @@ def start(
         if not separator:
             raise typer.BadParameter(f"{pair} is not key=value", param_hint="--option")
         options[key] = yaml.safe_load(value)
+    if harness:
+        options["harnesses"] = harness
+    if system_prompt is not None:
+        options["system_prompt"] = system_prompt
 
     # 2. The Endpoint, from the API.
     with api_client() as client:
@@ -111,6 +123,34 @@ def key(name: str) -> None:
         typer.echo(f"No Endpoint {name}", err=True)
         raise typer.Exit(1)
     typer.echo(named[0]["key"])
+
+
+@app.command("harnesses")
+def set_harnesses(
+    name: str,
+    harness: Annotated[list[str] | None, typer.Argument(help="The Harnesses, in order")] = None,
+    system_prompt: SystemPromptOption = None,
+) -> None:
+    """Set the Harnesses the Endpoint runs, live from its next request; none removes them all."""
+    # 1. What it runs now, so what isn't named stays.
+    with api_client() as client:
+        listing = exit_on_error(client.get(api_paths.ENDPOINTS)).json()
+        named = [e for e in listing if e["name"] == name]
+        if not named:
+            typer.echo(f"No Endpoint {name}", err=True)
+            raise typer.Exit(1)
+        spec = named[0]["spec"]
+
+        # 2. The Harnesses named, with the system prompt given or kept.
+        options = {
+            "system_prompt": spec.get("system_prompt", "")
+            if system_prompt is None
+            else system_prompt,
+            "harnesses": harness or [],
+            "harness_limits": spec.get("harness_limits", {}),
+        }
+        exit_on_error(client.put(api_paths.ENDPOINT_HARNESSES.format(name=name), json=options))
+    typer.echo(f"Endpoint {name} runs {', '.join(harness or []) or 'no Harnesses'}")
 
 
 @app.command("refresh-key")

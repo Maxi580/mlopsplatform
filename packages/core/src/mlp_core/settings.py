@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     sandbox_memory_mb: int
     sandbox_replicas: int
     sandbox_cpus_per_replica: int
+    runner_processes_per_harness: int
+    harness_prepare_check_timeout_seconds: float
+    harness_tool_timeout_seconds: float
+    harness_memory_mb: int
     model_cache_size: str
     model_cache_high_water_mark: float
     object_store_size: str

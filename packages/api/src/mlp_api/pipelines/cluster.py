@@ -1,3 +1,4 @@
+import base64
 import os
 from collections import Counter
 from dataclasses import dataclass, field
@@ -62,6 +63,33 @@ class Cluster:
         )
         now = datetime.now(UTC)
         return {s.metadata.name: now - s.metadata.creation_timestamp for s in secrets.items}
+
+    def harness_secrets(self, name: str) -> dict[str, str]:
+        """A Harness's secrets, from its Secret in the platform namespace; none without one."""
+        secret_name = config.HARNESS_SECRET_NAME.format(name=name)
+        try:
+            secret = self.kubernetes.read_namespaced_secret(
+                secret_name, self.endpoint_environment.namespace
+            )
+        except ApiException as error:
+            if error.status != 404:
+                raise
+            return {}
+        return {key: base64.b64decode(value).decode() for key, value in (secret.data or {}).items()}
+
+    def set_harness_secrets(self, name: str, values: dict[str, str]) -> None:
+        """Replaces a Harness's secrets; without any, it has no Secret."""
+        secret_name = config.HARNESS_SECRET_NAME.format(name=name)
+        namespace = self.endpoint_environment.namespace
+        try:
+            self.kubernetes.delete_namespaced_secret(secret_name, namespace)
+        except ApiException as error:
+            if error.status != 404:
+                raise
+        if values:
+            metadata = client.V1ObjectMeta(name=secret_name)
+            secret = client.V1Secret(metadata=metadata, string_data=values)
+            self.kubernetes.create_namespaced_secret(namespace, secret)
 
     def submit_run(self, display_name: str, pipeline_spec: dict) -> str:
         run = {"display_name": display_name, "pipeline_spec": pipeline_spec}

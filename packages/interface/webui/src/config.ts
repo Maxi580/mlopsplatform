@@ -86,3 +86,25 @@ export const CHAT_SOURCE = "chat";
 // The Endpoint Proxy's headers: the source a client tags its traces with, and the answer's trace.
 export const SOURCE_HEADER = "x-mlp-source";
 export const TRACE_ID_HEADER = "x-mlp-trace-id";
+// Harnesses: how their checks see the answer, their roles' badges, an Endpoint's limits with
+// what each counts, the warning header a skipped Harness adds, and the trace tag's values.
+export const HARNESS_CHECK_MODES = {
+  whole: "whole: the whole answer at once; it can retry",
+  stream: "stream: windows of the answer as it streams; no retries",
+};
+export const HARNESS_ROLES = { prepare: "prepare", tool: "tools", check: "check" };
+export const HARNESS_LIMITS = {
+  model_calls: "Model calls",
+  tool_calls: "Tool calls",
+  tokens: "Tokens",
+  subagent_depth: "Subagent depth",
+};
+export const HARNESS_LIMIT_DEFAULTS = {
+  model_calls: 150,
+  tool_calls: 500,
+  tokens: 2000000,
+  subagent_depth: 2,
+};
+export const HARNESS_WARNING_HEADER = "x-mlp-harness-warning";
+export const HARNESS_STATUSES = ["ok", "retried", "retries_exhausted", "blocked", "failed"];
+export const HARNESS_LIST_REFRESH_MS = 10000;

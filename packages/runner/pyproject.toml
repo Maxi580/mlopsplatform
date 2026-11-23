@@ -1,0 +1,25 @@
+[project]
+name = "mlp-runner"
+version = "0.1.0"
+requires-python = ">=3.12"
+# Besides the server's own, the packages Harness code may import; the guide lists them.
+dependencies = [
+    "mlp-core",
+    "mcp>=2.3",
+    "uvicorn",
+    "docstring-parser",
+    "httpx2>=2.13.1",
+    "jsonschema",
+    "markdownify",
+    "readabilipy",
+]
+
+[tool.uv.sources]
+mlp-core = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mlp_runner", "src/harness"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

@@ -7,6 +7,8 @@ from sqlalchemy import Engine, select
 from mlp_api.endpoints.history_retention import trim_endpoint_history
 from mlp_api.endpoints.lifecycle import reconcile_endpoints
 from mlp_api.endpoints.stats_history import sample_endpoint_stats
+from mlp_api.harnesses.calls import trim_harness_calls
+from mlp_api.harnesses.registry import load_harnesses_into_runner
 from mlp_api.judge.lifecycle import reconcile_judge
 from mlp_api.pipelines.failure import failure_reason
 from mlp_api.pipelines.lifecycle import pipeline, pipeline_secret_name, set_pipeline, unfinished
@@ -29,7 +31,7 @@ def reconcile_forever(state, stop: threading.Event) -> None:
 
 
 def reconcile_once(state) -> None:
-    """One round: Pipelines and Endpoints follow the cluster and are sampled; Smoke Tests go on."""
+    """One round: Pipelines, Endpoints and the Runner follow their state; Smoke Tests go on."""
     now = datetime.now(UTC)
     reconcile_pipelines(state)
     reconcile_endpoints(state)
@@ -40,6 +42,11 @@ def reconcile_once(state) -> None:
         logger.exception("Keeping the Judge running failed")
     sample_endpoint_stats(state, now)
     trim_endpoint_history(state, now)
+    trim_harness_calls(state.engine, now)
+    try:
+        load_harnesses_into_runner(state)
+    except Exception:
+        logger.exception("Loading Harnesses into the Runner failed")
     run_serving_cases(state)
     clean_up_smoke_tests(state)
 

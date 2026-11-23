@@ -63,12 +63,30 @@ The Judge's 1–5 rating of one answer, with its reason, stored on its Request T
 _Avoid_: Grade, eval score
 
 **Endpoint Proxy**:
-The one stateless service every Endpoint route goes through to the Endpoint's vLLM, after the Endpoint Key check; it records each chat and completion request in its Request Trace.
+The one stateless service every Endpoint route goes through to the Endpoint's vLLM, after the Endpoint Key check; it runs the Endpoint's Harnesses around the model, with their tool loop and Subagents, and records each chat and completion request in its Request Trace.
 _Avoid_: Gateway, router
 
 **Request Trace**:
 The Endpoint Proxy's record of one chat or completion request, kept in MLflow: its full content (messages, tools, sampling settings, the answer, its reasoning and tool calls, any error), its status and source, and inside it vLLM's span with when it arrived, its queue, prefill and decode times and its tokens.
 _Avoid_: Log, span (when meaning the whole record)
+
+**Harness**:
+A user's Python file whose `@prepare`, `@tool` and `@check` functions an Endpoint runs around its model, in the order the Endpoint lists them. Stored by the API, editable while Endpoints use it; the built-in ones are seeded once on install. Not the evaluation harness of a Benchmark.
+_Avoid_: Guardrail, middleware, plugin, agent
+
+**Runner**:
+The isolated service that runs Harness code, with internet, and serves it to the Endpoint Proxy over MCP.
+_Avoid_: Harness runner, executor, Sandbox (which has no internet and runs Snippets)
+
+**Tool**:
+A Harness function the model may call; the Endpoint Proxy runs it in the Runner and gives the model its result. A client's own tools go back to the client.
+
+**Subagent**:
+A fresh conversation on the same Endpoint that a model starts through the Subagents Harness, with one role; its final answer is the tool's result, and it shares the request's limits.
+_Avoid_: Agent, worker
+
+**Harness Secret**:
+A stored, write-only credential handed to a Harness's code as an environment variable. Unrelated to a Pipeline's Secret.
 
 **Smoke Test**:
 A built-in Pipeline, started by a user, that runs every Stage, every Phase algorithm, every weight method and every training backend on the smallest Qwen model, to prove the platform runs without errors. Output quality is ignored. A failed Case doesn't stop the rest. Afterwards it deletes everything it created except its Kubeflow run.

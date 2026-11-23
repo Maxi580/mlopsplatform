@@ -8,6 +8,7 @@ from mlp_api.pipelines.hugging_face import HubModel
 from mlp_api.pipelines.reconciler import reconcile_once, reconcile_pipelines
 from mlp_core import api_paths, config
 
+from .conftest import INTERNAL_TOKEN
 from .test_endpoint_stats import IDLE, SERVED
 from .test_endpoints import register as register_tagged
 from .test_endpoints import register_adapter
@@ -35,6 +36,7 @@ SPECULATE_CASES = [
     "speculate-dspark",
     "speculate-peagle",
 ]
+HARNESS_CASES = ["serve-harness-check", "serve-harness-tools", "serve-harness-subagent"]
 SERVING_CASES = [
     "serve-base-model",
     "serve-full-weights",
@@ -43,6 +45,7 @@ SERVING_CASES = [
     *(f"serve-{case}" for case in QUANTIZE_CASES),
     "serve-ngram",
     *(f"serve-{case}" for case in SPECULATE_CASES),
+    *HARNESS_CASES,
     "judge",
 ]
 # Every Phase algorithm with every method of the `hf` backend, and those `unsloth` trains; online
@@ -757,6 +760,7 @@ def test_the_complete_smoke_test_serves_the_base_model_and_the_uploaded_full_wei
         f"{name}-serve-base-model": f"hf:{QWEN}@{COMMIT}",
         f"{name}-serve-full-weights": f"model:{name}-uploaded@1",
         f"{name}-serve-ngram": f"hf:{QWEN}@{COMMIT}",
+        **{f"{name}-{case}": f"hf:{QWEN}@{COMMIT}" for case in HARNESS_CASES},
     }
 
 
@@ -769,9 +773,11 @@ def test_a_custom_smoke_test_can_serve_without_finetuning(logged_in_api, qwen_on
         "fetch",
         *SERVING_CASES[:2],
         "serve-ngram",
+        *HARNESS_CASES,
         "judge",
     ]
     assert list(running_endpoints(logged_in_api)) == [
+        *(f"{name}-{case}" for case in reversed(HARNESS_CASES)),
         f"{name}-serve-ngram",
         f"{name}-serve-full-weights",
         f"{name}-serve-base-model",
@@ -821,6 +827,8 @@ def test_a_serving_case_passes_once_its_endpoint_answered_a_chat_request_and_the
     cluster.metrics[f"{name}-serve-base-model"] = SERVED
     cluster.endpoint_states[f"{name}-serve-full-weights"] = "failed"
     cluster.endpoint_states[f"{name}-serve-ngram"] = "failed"
+    for case in HARNESS_CASES:
+        cluster.endpoint_states[f"{name}-{case}"] = "failed"
 
     reconcile(logged_in_api)
 
@@ -939,9 +947,10 @@ def test_a_serving_case_fails_unless_its_stats_count_the_chat_request(
 
 
 def test_a_smoke_test_finishes_once_its_serving_cases_did(
-    logged_in_api, qwen_on_the_hub, cluster, model_registry, object_store
+    logged_in_api, qwen_on_the_hub, cluster, model_registry, object_store, monkeypatch
 ):
     name = start(logged_in_api).json()["name"]
+    answer_through_harnesses(logged_in_api, cluster, monkeypatch, name)
     register_adapter(model_registry, object_store, f"{name}-sft-lora-hf", f"hf:{QWEN}@{COMMIT}")
     for full_weights in ("sft-qlora-merged-hf", *QUANTIZE_CASES):
         register(model_registry, object_store, f"{name}-{full_weights}", 1, weights="full")
@@ -1101,3 +1110,125 @@ def test_on_two_gpus_the_judge_case_also_gets_an_endpoints_answer_scored(
     [trace] = model_registry.traces[f"endpoint/{judged}"]
     assert trace["trace_info"]["tags"]["judge_score"] == "5"
     assert judged not in cluster.endpoints
+
+
+def answer_through_harnesses(api, cluster, monkeypatch, name: str) -> None:
+    """Makes each Harness case's chat answer as it passes: JSON, and calls of its Harnesses."""
+    endpoint = f"{name}-serve-harness-check"
+    message = {"role": "assistant", "content": '{"answer": "******"}'}
+    cluster.answers[endpoint] = {"choices": [{"index": 0, "message": message}]}
+    cluster.trace_tags[endpoint] = {"harness_status": "ok"}
+    record = cluster.send_chat_request
+
+    def with_calls(found, request, experiment_id):
+        trace_id = record(found, request, experiment_id)
+        rows = [
+            {
+                "time": "2026-11-23T10:00:00+00:00",
+                "harness": f"{name}-{harness}",
+                "endpoint": found,
+                "trace_id": trace_id,
+                "role": role,
+                "function": function,
+                "status": "ok",
+                "duration_ms": 5,
+            }
+            for harness, role, function in [
+                ("python", "tool", "run_python"),
+                ("subagents", "subagent", "spawn_subagent"),
+            ]
+        ]
+        headers = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
+        api.post(api_paths.HARNESS_CALLS, json=rows, headers=headers)
+        return trace_id
+
+    monkeypatch.setattr(cluster, "send_chat_request", with_calls)
+
+
+def harness_case_endpoint(api, cluster, case: str) -> str:
+    """The Smoke Test's Endpoint for the Harness case, once started and running."""
+    name = start(api, {"serving": True}).json()["name"]
+    reconcile(api)
+    endpoint = f"{name}-{case}"
+    for found in cluster.endpoints:
+        cluster.endpoint_states[found] = "running" if found == endpoint else "failed"
+    cluster.metrics[endpoint] = SERVED
+    return endpoint
+
+
+def test_the_harness_check_case_serves_json_through_copies_of_its_harnesses(
+    logged_in_api, qwen_on_the_hub, cluster, runner
+):
+    endpoint = harness_case_endpoint(logged_in_api, cluster, "serve-harness-check")
+    name = endpoint.removesuffix("-serve-harness-check")
+    cluster.answers[endpoint] = {
+        "object": "chat.completion",
+        "choices": [
+            {"index": 0, "message": {"role": "assistant", "content": '{"answer": "******"}'}}
+        ],
+    }
+    cluster.trace_tags[endpoint] = {"harness_status": "ok"}
+    harnesses = logged_in_api.get(api_paths.HARNESS.format(name=f"{name}-json")).json()
+
+    reconcile(logged_in_api)
+
+    assert smoke_test(logged_in_api)["cases"]["serve-harness-check"] == "passed"
+    assert harnesses["code"] == (config.HARNESSES_DIRECTORY / "json_enforcer.py").read_text()
+    mask = logged_in_api.get(api_paths.HARNESS.format(name=f"{name}-mask")).json()
+    assert mask["check_mode"] == "stream"
+    assert endpoint not in cluster.endpoints
+
+
+def test_the_harness_check_case_fails_on_an_answer_that_is_no_json(
+    logged_in_api, qwen_on_the_hub, cluster, runner
+):
+    endpoint = harness_case_endpoint(logged_in_api, cluster, "serve-harness-check")
+    cluster.trace_tags[endpoint] = {"harness_status": "ok"}
+
+    reconcile(logged_in_api)
+
+    assert smoke_test(logged_in_api)["cases"]["serve-harness-check"] == "failed"
+
+
+def test_the_harness_tools_case_passes_once_the_proxy_recorded_its_tool_call(
+    logged_in_api, qwen_on_the_hub, cluster, runner, monkeypatch
+):
+    endpoint = harness_case_endpoint(logged_in_api, cluster, "serve-harness-tools")
+    answer_through_harnesses(
+        logged_in_api, cluster, monkeypatch, endpoint.removesuffix("-serve-harness-tools")
+    )
+
+    reconcile(logged_in_api)
+
+    assert smoke_test(logged_in_api)["cases"]["serve-harness-tools"] == "passed"
+    request = config.SMOKE_TEST_HARNESS_CASES["serve-harness-tools"]["request"]
+    assert cluster.chat_requests[-1][1] == request
+
+
+def test_the_harness_subagent_case_fails_without_a_subagent_call(
+    logged_in_api, qwen_on_the_hub, cluster, runner, monkeypatch
+):
+    monkeypatch.setattr(config, "SMOKE_TEST_TRACE_TIMEOUT", timedelta(0))
+    harness_case_endpoint(logged_in_api, cluster, "serve-harness-subagent")
+
+    reconcile(logged_in_api)
+
+    assert smoke_test(logged_in_api)["cases"]["serve-harness-subagent"] == "failed"
+
+
+def test_a_finished_smoke_test_deletes_its_test_harnesses(
+    logged_in_api, qwen_on_the_hub, cluster, runner
+):
+    name = start(logged_in_api, {"serving": True}).json()["name"]
+    reconcile(logged_in_api)
+    assert f"{name}-python" in runner.harnesses
+    for found in cluster.endpoints:
+        cluster.endpoint_states[found] = "failed"
+    cluster.runs["run-1"] = KubeflowRun("SUCCEEDED", None, {"fetch": "SUCCEEDED"})
+
+    reconcile(logged_in_api)
+    reconcile(logged_in_api)
+
+    names = {found["name"] for found in logged_in_api.get(api_paths.HARNESSES).json()}
+    assert not any(found.startswith(name) for found in names)
+    assert not any(found.startswith(name) for found in runner.harnesses)
