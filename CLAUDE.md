@@ -55,6 +55,17 @@ Judgement calls only. Anything a linter can check lives in the linter config.
 #### Constants
 - Declare Constants in env files and not at the top of the file
 
+## Technical Documentation
+
+`docs/technical-documentation/` is the user-facing documentation; keep it true in the same commit as the change that alters it:
+- `index.md` and `architecture.svg`: a new or removed component, Stage or connection between them.
+- `deployment.md`: install, upgrade, prerequisites, URLs or settings in `deploy/`.
+- `cli.md`: a new, renamed or removed `mlp` command or option.
+- `web-ui.md`: a new tab, or a change to how a Pipeline is built in the form.
+- `harnesses.md`: the Harness contract, built-ins or how they run.
+
+Write it short, in easy words; details belong in `README.md`.
+
 ## Agent skills
 
 ### Issue tracker
