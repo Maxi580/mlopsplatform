@@ -17,6 +17,7 @@ import os
 import httpx2 as httpx
 from harness import Retry, check, tool
 
+
 @tool
 def weather(city: str) -> str:
     """The current weather.
@@ -24,8 +25,10 @@ def weather(city: str) -> str:
     Args:
         city: The city to look up.
     """
-    return httpx.get(f"https://api.example.com/weather?q={city}",
-                     headers={"key": os.environ["WEATHER_KEY"]}).text
+    return httpx.get(
+        f"https://api.example.com/weather?q={city}", headers={"key": os.environ["WEATHER_KEY"]}
+    ).text
+
 
 @check
 def no_empty_answer(text: str) -> str | Retry:
