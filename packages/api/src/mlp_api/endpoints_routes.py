@@ -20,6 +20,7 @@ from mlp_api.endpoints.lifecycle import (
     stop_endpoint,
     traces_experiment_id,
 )
+from mlp_api.endpoints.profile import EndpointProfile, set_endpoint_profile
 from mlp_api.endpoints.request_traces import RequestFilters, endpoint_request, endpoint_requests
 from mlp_api.endpoints.stats import endpoint_stats_summary, fetch_endpoint_stats
 from mlp_api.endpoints.stats_history import endpoint_history
@@ -32,7 +33,7 @@ from mlp_core.endpoint_spec import EndpointName, EndpointSpec, HarnessOptions
 router = APIRouter()
 
 
-class EndpointStart(EndpointSpec):
+class EndpointStart(EndpointSpec, EndpointProfile):
     name: EndpointName
 
 
@@ -105,18 +106,23 @@ def request_trace(name: str, trace_id: str, request: Request) -> dict:
         raise HTTPException(404, str(error)) from None
 
 
-def refuse_the_judge(name: str) -> None:
-    """409 for the Judge, which the API starts and stops itself as judging is switched."""
+def refuse_platform_endpoints(name: str) -> None:
+    """409 for the Judge and the hosted Decision Model, which the API starts and stops itself."""
     if name == config.JUDGE_ENDPOINT_NAME:
         raise HTTPException(409, f"{name} is the Judge's name; switch judging in its settings")
+    if name == config.DECISION_MODEL_ENDPOINT_NAME:
+        detail = f"{name} is the hosted Decision Model's name; choose it in the Router's settings"
+        raise HTTPException(409, detail)
 
 
 @router.post(api_paths.ENDPOINTS, status_code=201)
 def start(start: EndpointStart, request: Request) -> dict:
-    refuse_the_judge(start.name)
-    spec = EndpointSpec.model_validate(start.model_dump(exclude={"name"}))
+    refuse_platform_endpoints(start.name)
+    profile_fields = set(EndpointProfile.model_fields)
+    spec = EndpointSpec.model_validate(start.model_dump(exclude={"name", *profile_fields}))
+    profile = EndpointProfile.model_validate(start.model_dump(include=profile_fields))
     try:
-        return start_endpoint(request.app.state, start.name, spec)
+        return start_endpoint(request.app.state, start.name, spec, profile=profile)
     except EndpointConflict as error:
         raise HTTPException(409, str(error)) from None
     except ValueError as error:
@@ -136,7 +142,7 @@ def preview(spec: EndpointSpec, request: Request) -> dict:
 
 @router.post(api_paths.STOP_ENDPOINT)
 def stop(name: str, request: Request) -> dict:
-    refuse_the_judge(name)
+    refuse_platform_endpoints(name)
     try:
         stop_endpoint(request.app.state.engine, request.app.state.cluster, name)
     except LookupError as error:
@@ -146,7 +152,7 @@ def stop(name: str, request: Request) -> dict:
 
 @router.post(api_paths.RESTART_ENDPOINT)
 def restart(name: str, request: Request, options: EndpointRestart | None = None) -> dict:
-    refuse_the_judge(name)
+    refuse_platform_endpoints(name)
     try:
         share = options.gpu_memory_utilization if options else None
         return restart_endpoint(request.app.state, name, share)
@@ -162,7 +168,7 @@ def restart(name: str, request: Request, options: EndpointRestart | None = None)
 
 @router.delete(api_paths.ENDPOINT, status_code=204)
 def delete(name: str, request: Request) -> Response:
-    refuse_the_judge(name)
+    refuse_platform_endpoints(name)
     try:
         delete_endpoint(request.app.state, name)
     except LookupError as error:
@@ -211,7 +217,7 @@ def verify_endpoint_key(request: Request, response: Response) -> dict:
 # Applies from the Endpoint's next request, running or not.
 @router.put(api_paths.ENDPOINT_HARNESSES)
 def harnesses(name: str, options: HarnessOptions, request: Request) -> dict:
-    refuse_the_judge(name)
+    refuse_platform_endpoints(name)
     try:
         return set_endpoint_harnesses(request.app.state, name, options)
     except LookupError as error:
@@ -220,9 +226,22 @@ def harnesses(name: str, options: HarnessOptions, request: Request) -> dict:
         raise HTTPException(422, str(error)) from None
 
 
+# Applies from the next request, running or not.
+@router.put(api_paths.ENDPOINT_PROFILE)
+def profile(name: str, profile: EndpointProfile, request: Request) -> dict:
+    refuse_platform_endpoints(name)
+    engine = request.app.state.engine
+    try:
+        set_endpoint_profile(engine, name, profile)
+    except LookupError as error:
+        raise HTTPException(404, str(error)) from None
+    domain = request.app.state.cluster.endpoint_environment.domain
+    return endpoint_summary(find_endpoint(engine, name), domain)
+
+
 @router.put(api_paths.ENDPOINT_JUDGING)
 def judging(name: str, judging: Judging, request: Request) -> dict:
-    refuse_the_judge(name)
+    refuse_platform_endpoints(name)
     engine = request.app.state.engine
     try:
         set_endpoint_judging(engine, name, judging, datetime.now(UTC))

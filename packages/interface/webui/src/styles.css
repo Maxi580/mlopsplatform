@@ -1875,3 +1875,57 @@ td:has(> .judging-form) {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* Endpoint Profile */
+
+.profile-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.profile-tags .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+}
+
+.profile-tags .icon-button {
+  width: 18px;
+  height: 18px;
+}
+
+.profile-tags input {
+  width: 180px;
+}
+
+.profile-note {
+  display: grid;
+  grid-template-columns: 160px 1fr 32px;
+  align-items: start;
+  gap: 8px;
+}
+
+.profile-derived {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.profile-derived dd {
+  margin: 0;
+}
+
+/* Router settings */
+
+.router-decision-model {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+}

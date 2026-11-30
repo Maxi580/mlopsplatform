@@ -25,6 +25,7 @@ from mlp_api.pipelines.lifecycle import (
     unfinished,
 )
 from mlp_api.pipelines.pipeline_request import validate_pipeline_request
+from mlp_api.router.settings import router_settings
 from mlp_api.smoke_tests.cases import (
     SmokeTestSelection,
     evaluate_case_request,
@@ -39,6 +40,7 @@ from mlp_api.smoke_tests.cases import (
     speculate_cases,
 )
 from mlp_api.smoke_tests.judge_case import restore_judging
+from mlp_api.smoke_tests.router_case import restore_router
 from mlp_core import config
 from mlp_core.pipeline_request.references import model_reference, split_base_model_reference
 from mlp_core.pipeline_request.schema import PipelineRequest
@@ -160,6 +162,10 @@ def start_smoke_test(state, selection: SmokeTestSelection) -> dict:
         if config.SMOKE_TEST_JUDGE_CASE in serving:
             restore = judge_settings(engine).model_dump(mode="json")
             serving[config.SMOKE_TEST_JUDGE_CASE]["restore"] = restore
+        # And the serve-router case the Router to these.
+        if config.SMOKE_TEST_ROUTER_CASE in serving:
+            restore = router_settings(engine).model_dump(mode="json")
+            serving[config.SMOKE_TEST_ROUTER_CASE]["restore"] = restore
         set_pipeline(
             engine,
             pipeline_id,
@@ -230,9 +236,11 @@ def clean_up_smoke_tests(state) -> None:
             if found["name"].startswith(prefix):
                 delete_harness(state, found["name"])
 
-        # 3. Judging as it was, if its judge case never got to switch it back.
+        # 3. Judging and the Router as they were, if its cases never got to switch them back.
         if config.SMOKE_TEST_JUDGE_CASE in row.request:
             restore_judging(state, row.request[config.SMOKE_TEST_JUDGE_CASE])
+        if config.SMOKE_TEST_ROUTER_CASE in row.request:
+            restore_router(state, row.request[config.SMOKE_TEST_ROUTER_CASE])
 
         # 4. Its Datasets.
         for dataset in list_datasets(engine):

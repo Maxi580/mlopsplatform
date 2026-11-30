@@ -54,7 +54,7 @@ export const ENDPOINT_HISTORY_SPANS = {
 };
 export const ENDPOINT_HISTORY_RETENTION_DAYS = 30;
 // What the requests list's filters offer.
-export const REQUEST_SOURCES = ["api", "chat"];
+export const REQUEST_SOURCES = ["api", "chat", "router"];
 export const REQUEST_STATUSES = ["ok", "error"];
 export const JUDGE_SCORES = [1, 5];
 export const FEEDBACK_FILTERS = ["up", "down", "none"];
@@ -85,6 +85,10 @@ export const CHAT_DEFAULTS = { system: "", temperature: "0.7", max_tokens: "1024
 export const CHAT_SOURCE = "chat";
 // The Endpoint Proxy's headers: the source a client tags its traces with, and the answer's trace.
 export const SOURCE_HEADER = "x-mlp-source";
+// A routed answer names the candidates, the chosen Endpoint and why in it.
+export const ROUTER_DECISION_HEADER = "x-mlp-router-decision";
+// What a chat names as its model to have the Router choose the Endpoint.
+export const AUTO_MODEL = "auto";
 export const TRACE_ID_HEADER = "x-mlp-trace-id";
 // Harnesses: how their checks see the answer, their roles' badges, an Endpoint's limits with
 // what each counts, the warning header a skipped Harness adds, and the trace tag's values.

@@ -21,6 +21,15 @@ spec:
       services:
         - name: noop@internal
           kind: TraefikService
+    # The Router: only its Router Key opens it, then the Endpoint Proxy picks the Endpoint.
+    - kind: Rule
+      match: PathPrefix(`/router/v1/`)
+      middlewares:
+        - name: router-key
+        - name: router-strip-prefix
+      services:
+        - name: proxy
+          port: http
     - kind: Rule
       match: PathPrefix(`/ui/`)
       services:

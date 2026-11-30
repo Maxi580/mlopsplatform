@@ -118,14 +118,7 @@ def delete(name: str) -> None:
 @app.command()
 def key(name: str) -> None:
     """Print the Endpoint's Endpoint Key, the bearer token its URL takes."""
-    with api_client() as client:
-        listing = exit_on_error(client.get(api_paths.ENDPOINTS)).json()
-    # Newest first, so the first is the one older databases restart.
-    named = [e for e in listing if e["name"] == name]
-    if not named:
-        typer.echo(f"No Endpoint {name}", err=True)
-        raise typer.Exit(1)
-    typer.echo(named[0]["key"])
+    typer.echo(named_endpoint(name)["key"])
 
 
 @app.command("harnesses")
@@ -218,3 +211,76 @@ def documents(
     widths = [max(len(row[column]) for row in [header, *rows]) for column in range(len(header))]
     for row in [header, *rows]:
         typer.echo("  ".join(value.ljust(width) for value, width in zip(row, widths, strict=True)))
+
+
+@app.command()
+def profile(
+    name: str,
+    tag: Annotated[
+        list[str] | None, typer.Option(help="A tag to add, e.g. what it was trained on")
+    ] = None,
+    note: Annotated[
+        list[str] | None,
+        typer.Option(help="A note as Label=text; the same label replaces the note"),
+    ] = None,
+    remove_tag: Annotated[list[str] | None, typer.Option(help="A tag to remove")] = None,
+    remove_note: Annotated[
+        list[str] | None, typer.Option(help="The label of a note to remove")
+    ] = None,
+) -> None:
+    """Change the Endpoint's Profile, the tags and notes the Router chooses by, live from its next
+    request; then print it."""
+    # 1. What it has now, so what isn't named stays.
+    found = named_endpoint(name)
+    tags = [t for t in found["profile"]["tags"] if t not in (remove_tag or [])]
+    notes = {n["label"]: n["text"] for n in found["profile"]["notes"]}
+    for label in remove_note or []:
+        notes.pop(label, None)
+
+    # 2. The tags and notes named, added.
+    tags += [t for t in dict.fromkeys(tag or []) if t not in tags]
+    for pair in note or []:
+        label, separator, text = pair.partition("=")
+        if not separator or not label:
+            raise typer.BadParameter(f"{pair} is not Label=text", param_hint="--note")
+        notes[label] = text
+    if tag or note or remove_tag or remove_note:
+        changed = {"tags": tags, "notes": [{"label": k, "text": v} for k, v in notes.items()]}
+        with api_client() as client:
+            path = api_paths.ENDPOINT_PROFILE.format(name=name)
+            found = exit_on_error(client.put(path, json=changed)).json()
+    echo_profile(found)
+
+
+@app.command()
+def show(name: str) -> None:
+    """Print the Endpoint's model, status, URL, Profile and what the API derived about it."""
+    found = named_endpoint(name)
+    typer.echo(f"Endpoint: {found['name']}")
+    typer.echo(f"Model: {found['model']}")
+    typer.echo(f"Status: {found['status']}")
+    typer.echo(f"URL: {found['url']}")
+    echo_profile(found)
+    derived = found["derived"]
+    count = derived["parameter_count"]
+    typer.echo(f"Parameters: {f'{count / 1e9:.1f}B' if count else 'unknown'}")
+    typer.echo(f"Calls tools: {'yes' if derived['tools'] else 'no'}")
+    typer.echo(f"Max model length: {derived['max_model_len'] or 'unknown'}")
+
+
+def named_endpoint(name: str) -> dict:
+    """The newest Endpoint with the name, from the API; exits if there is none."""
+    with api_client() as client:
+        listing = exit_on_error(client.get(api_paths.ENDPOINTS)).json()
+    # Newest first, so the first is the one older databases restart.
+    named = [e for e in listing if e["name"] == name]
+    if not named:
+        typer.echo(f"No Endpoint {name}", err=True)
+        raise typer.Exit(1)
+    return named[0]
+
+
+def echo_profile(found: dict) -> None:
+    typer.echo(f"Tags: {', '.join(found['profile']['tags']) or '-'}")
+    for note in found["profile"]["notes"]:
+        typer.echo(f"{note['label']}: {note['text']}")

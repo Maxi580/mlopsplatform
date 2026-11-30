@@ -69,6 +69,15 @@ class HuggingFace:
         except (HfHubHTTPError, httpx.HTTPError):
             return None
 
+    def parameter_count(self, repo: str, commit: str) -> int | None:
+        """The parameters its safetensors metadata counts, or None if it has none or Hugging Face
+        fails."""
+        try:
+            info = HfApi(token=False).model_info(repo, revision=commit, expand=["safetensors"])
+        except (HfHubHTTPError, httpx.HTTPError):
+            return None
+        return info.safetensors.total if info.safetensors else None
+
     def dataset_file(self, repo: str, commit: str, path: str) -> bytes:
         return Path(
             hf_hub_download(repo, path, repo_type="dataset", revision=commit, token=False)

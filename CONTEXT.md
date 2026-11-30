@@ -66,6 +66,22 @@ _Avoid_: Grade, eval score
 The one stateless service every Endpoint route goes through to the Endpoint's vLLM, after the Endpoint Key check; it runs the Endpoint's Harnesses around the model, with their tool loop and Subagents, gives the model the Endpoint's Documents, and records each chat and completion request in its Request Trace.
 _Avoid_: Gateway, router
 
+**Router**:
+The one platform-wide entry point, opened by its own Router Key while switched on, that forwards each chat request to the best fitting running Endpoint; the request then runs through that Endpoint's Harnesses and lands in its Request Trace. It runs inside the Endpoint Proxy.
+_Avoid_: Gateway, load balancer
+
+**Router Key**:
+The random credential that opens the Router's URL; viewable and refreshable by platform users, like an Endpoint Key.
+_Avoid_: API key, token
+
+**Decision Model**:
+The model that judges which Endpoints fit a request, from the request and each candidate's Endpoint Profile and size: a running Endpoint, or one the API hosts like the Judge. Separate from the Judge.
+_Avoid_: Classifier, router model
+
+**Endpoint Profile**:
+An Endpoint's tags and notes, written by its users at any time, saying what it is good at. The Decision Model reads it.
+_Avoid_: Description, model card
+
 **Request Trace**:
 The Endpoint Proxy's record of one chat or completion request, kept in MLflow: its full content (messages, tools, sampling settings, the answer, its reasoning and tool calls, any error), its status and source, and inside it vLLM's span with when it arrived, its queue, prefill and decode times and its tokens.
 _Avoid_: Log, span (when meaning the whole record)

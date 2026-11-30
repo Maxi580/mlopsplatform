@@ -283,6 +283,18 @@ class Cluster:
         response.raise_for_status()
         return response.headers[config.TRACE_ID_HEADER]
 
+    def send_routed_chat_request(self, request: dict) -> tuple[str, str]:
+        """The trace ID of a chat request the Router answered, and the Endpoint it chose."""
+        # Routed as the Router Key check would route it.
+        response = httpx.post(
+            f"{self.endpoint_environment.proxy_url}/v1/chat/completions",
+            json={"model": config.AUTO_MODEL, **request},
+            headers={config.PROXY_UPSTREAM_HEADER: config.PROXY_ROUTED},
+            timeout=config.SMOKE_TEST_CHAT_TIMEOUT.total_seconds(),
+        )
+        response.raise_for_status()
+        return response.headers[config.TRACE_ID_HEADER], response.json()["model"]
+
     def machine_gpu_readings(self) -> dict[str, list[dict]]:
         """Machine -> its reporter's GPU readings; a machine that doesn't answer is left out."""
         reporters = self.kubernetes.list_namespaced_pod(

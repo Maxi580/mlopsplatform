@@ -51,6 +51,26 @@ spec:
     address: http://api.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ports.api }}/auth/verify-endpoint-key
     authResponseHeaders: [X-Mlp-Upstream, X-Mlp-Experiment, X-Mlp-Harnesses]
 ---
+# Only the Router Key opens the Router's route, while it is on; the check names the Router as the
+# upstream, which replaces any routing header the client sent.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: router-key
+spec:
+  forwardAuth:
+    address: http://api.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ports.api }}/auth/verify-router-key
+    authResponseHeaders: [X-Mlp-Upstream, X-Mlp-Experiment, X-Mlp-Harnesses]
+---
+# `/router/v1/...` reaches the Endpoint Proxy as `/v1/...`.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: router-strip-prefix
+spec:
+  stripPrefix:
+    prefixes: [/router]
+---
 # `/serving/<uuid>/v1/...` reaches vLLM as `/v1/...`.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware

@@ -151,7 +151,7 @@
     <rect x="1015" y="388" width="110" height="62" rx="9"/>
   </g>
   <g font-size="12" fill="#134e4a" text-anchor="middle">
-    <text x="815" y="414" font-weight="700">check</text><text x="815" y="432">Endpoint Key</text>
+    <text x="815" y="414" font-weight="700">check key</text><text x="815" y="432">Router picks</text>
     <text x="945" y="414" font-weight="700">run Harnesses</text><text x="945" y="432">+ tool loop</text>
     <text x="1070" y="414" font-weight="700">trace</text><text x="1070" y="432">every request</text>
   </g>
@@ -227,9 +227,9 @@
     <text x="756" y="662">decoding for speed</text>
   </g>
   <rect x="752" y="690" width="166" height="64" rx="9" fill="#f0fdfa" stroke="#99f6e4"/>
-  <text x="764" y="712" font-size="12" font-weight="700" fill="#134e4a">Judge + 👍/👎</text>
-  <text x="764" y="729" font-size="10.5" fill="#475569">scores answers 1–5,</text>
-  <text x="764" y="743" font-size="10.5" fill="#475569">users rate them</text>
+  <text x="764" y="712" font-size="12" font-weight="700" fill="#134e4a">Judge · Decision Model</text>
+  <text x="764" y="729" font-size="10.5" fill="#475569">score answers 1–5;</text>
+  <text x="764" y="743" font-size="10.5" fill="#475569">rate which Endpoint fits</text>
 
   <!-- Runner -->
   <path d="M962,530 h166 a12,12 0 0 1 12,12 v20 h-190 v-20 a12,12 0 0 1 12,-12 z" fill="url(#serve)"/>

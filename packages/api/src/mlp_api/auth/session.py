@@ -76,13 +76,16 @@ def is_endpoint_feedback(request: Request) -> bool:
     return re.fullmatch(pattern, request.url.path) is not None
 
 
-# The Endpoint Proxy posts harness call rows and reads Document texts with the internal token,
-# and nothing else.
+# The Endpoint Proxy posts harness call rows, reads Document texts and the Router's candidates
+# with the internal token, and nothing else.
 def is_endpoint_proxy(request: Request) -> bool:
     expected = f"Bearer {request.app.state.internal_token}"
     authorization = request.headers.get("authorization", "")
     texts = api_paths.ENDPOINT_DOCUMENT_TEXTS.replace("{name}", "[^/]+")
-    internal = request.url.path == api_paths.HARNESS_CALLS or re.fullmatch(texts, request.url.path)
+    internal = request.url.path in (
+        api_paths.HARNESS_CALLS,
+        api_paths.ROUTER_CANDIDATES,
+    ) or re.fullmatch(texts, request.url.path)
     return bool(internal) and secrets.compare_digest(authorization.encode(), expected.encode())
 
 

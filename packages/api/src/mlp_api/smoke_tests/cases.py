@@ -248,6 +248,7 @@ def serving_cases(
         config.SMOKE_TEST_NGRAM_CASE: {"model": base_model, "speculative": config.SMOKE_TEST_NGRAM},
         **{case: {"model": base_model} for case in config.SMOKE_TEST_PROXY_CASES},
         config.SMOKE_TEST_JUDGE_CASE: {"model": base_model},
+        config.SMOKE_TEST_ROUTER_CASE: {"model": base_model},
     }
     for case in speculations:
         speculator = config.SMOKE_TEST_SPECULATE_CASES[case]

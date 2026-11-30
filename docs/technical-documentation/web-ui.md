@@ -9,9 +9,9 @@ The Web UI does everything the [CLI](cli.md) does, in the browser. Open `https:/
 | **Pipelines** | Watch every Pipeline live, cancel or resume it, open its Kubeflow run and MLflow Run. |
 | **New Pipeline** | Build and start a Pipeline with a form. |
 | **Storage** | Upload and download Datasets and models, see disk usage. |
-| **Serving** | Start, stop and restart Endpoints; see their live stats; give one its Harnesses and [Documents](harnesses.md#documents). |
+| **Serving** | Start, stop and restart Endpoints; see their live stats; give one its Harnesses, [Documents](harnesses.md#documents) and Profile; switch on the Router. |
 | **Harnesses** | Write and edit [Harnesses](harnesses.md). |
-| **Chat** | Chat with any running Endpoint and rate its answers. |
+| **Chat** | Chat with any running Endpoint, or the Router, and rate its answers. |
 
 ## Finetune a model, step by step
 
@@ -32,3 +32,5 @@ The Web UI does everything the [CLI](cli.md) does, in the browser. Open `https:/
 **8. Find the model.** Each finished Phase becomes a new Model Version in **Storage**, where you can download it.
 
 **9. Serve and chat.** In **Serving**, pick the model under "Our models" and start an Endpoint. Once it is `running`, its URL and key work with any OpenAI client, and you can talk to it in the **Chat** tab.
+
+**10. Let the Router pick.** Open an Endpoint's **Profile** in its row and say what it is good at with tags and notes. Then switch on the **Router** below the Judge: it gets one URL and key, and sends each chat to the Endpoint that fits it best. In **Chat**, pick "Router"; every answer says which Endpoint gave it.

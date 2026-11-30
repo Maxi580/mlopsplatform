@@ -18,6 +18,12 @@ export type Endpoint = {
   spec: EndpointSpec;
   // The Judge, which the API runs while judging is enabled; users don't start or stop it.
   judge: boolean;
+  // The Router's hosted Decision Model, which the API runs like the Judge.
+  decision_model: boolean;
+  // What it is good at, in its users' words; the Router chooses by it.
+  profile: EndpointProfile;
+  // What the API found out about it at start; null where its files don't say.
+  derived: { parameter_count: number | null; tools: boolean; max_model_len: number | null };
   // Whether the Judge scores every `every`th answer, at most `max_per_hour`.
   judging: Judging;
   // Null while it is waiting for a GPU, pending, loading or unreachable.
@@ -35,6 +41,8 @@ export type EndpointDocument = {
   uploaded_by: string;
   uploaded_at: string;
 };
+
+export type EndpointProfile = { tags: string[]; notes: { label: string; text: string }[] };
 
 export type Judging = { judged: boolean; every: number; max_per_hour: number };
 

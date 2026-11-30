@@ -82,9 +82,7 @@ async def with_documents(
     if not found.documents:
         return request, []
     budget = (
-        await max_model_len(upstream)
-        * config.DOCUMENT_PROMPT_SHARE
-        * config.DOCUMENT_CHARACTERS_PER_TOKEN
+        await max_model_len(upstream) * config.DOCUMENT_PROMPT_SHARE * config.CHARACTERS_PER_TOKEN
     )
 
     # 2. All of them, while they fit.

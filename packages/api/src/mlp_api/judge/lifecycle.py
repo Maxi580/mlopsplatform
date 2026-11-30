@@ -1,10 +1,9 @@
 import threading
 
-from mlp_api.endpoints.lifecycle import (
-    delete_endpoint,
-    find_endpoint,
-    start_endpoint,
-    stop_endpoint,
+from mlp_api.endpoints.lifecycle import find_endpoint
+from mlp_api.endpoints.platform_endpoints import (
+    keep_platform_endpoint_running,
+    remove_platform_endpoint,
 )
 from mlp_api.judge.settings import JudgeSettings, judge_settings, store_judge_settings
 from mlp_core import config
@@ -19,7 +18,7 @@ def save_judge_settings(state, settings: JudgeSettings) -> None:
     with judge_lock:
         # 1. A new spec, or judging off, ends the Judge that runs; a new prompt alone doesn't.
         if not settings.enabled or settings.spec != judge_settings(state.engine).spec:
-            remove_judge(state)
+            remove_platform_endpoint(state, config.JUDGE_ENDPOINT_NAME)
         store_judge_settings(state.engine, settings)
 
         # 2. Started at once, so a model that can't be served is reported now.
@@ -37,24 +36,9 @@ def reconcile_judge(state) -> None:
 
 
 def keep_judge_running(state) -> None:
-    # A Judge gone after a crash or an upgrade is started again; one no longer wanted is removed.
     settings = judge_settings(state.engine)
-    found = find_endpoint(state.engine, config.JUDGE_ENDPOINT_NAME)
-    if found is not None and (found.status == "stopped" or not settings.enabled):
-        remove_judge(state)
-        found = None
-    if settings.enabled and found is None:
-        start_endpoint(state, config.JUDGE_ENDPOINT_NAME, settings.spec)
-
-
-def remove_judge(state) -> None:
-    """Stops the Judge, if one runs, and deletes it."""
-    found = find_endpoint(state.engine, config.JUDGE_ENDPOINT_NAME)
-    if found is None:
-        return
-    if found.status != "stopped":
-        stop_endpoint(state.engine, state.cluster, config.JUDGE_ENDPOINT_NAME)
-    delete_endpoint(state, config.JUDGE_ENDPOINT_NAME)
+    spec = settings.spec if settings.enabled else None
+    keep_platform_endpoint_running(state, config.JUDGE_ENDPOINT_NAME, spec)
 
 
 def judge_summary(state) -> dict:

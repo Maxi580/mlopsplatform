@@ -35,6 +35,12 @@ class ObjectStore:
     def read(self, bucket: str, key: str) -> bytes:
         return self.client.get_object(Bucket=bucket, Key=key)["Body"].read()
 
+    def read_range(self, bucket: str, key: str, start: int, length: int) -> bytes:
+        found = self.client.get_object(
+            Bucket=bucket, Key=key, Range=f"bytes={start}-{start + length - 1}"
+        )
+        return found["Body"].read()
+
     # Uploads too large for one request go in parts, each PUT by the client to a presigned URL.
     def start_multipart_upload(self, bucket: str, key: str) -> str:
         return self.client.create_multipart_upload(Bucket=bucket, Key=key)["UploadId"]

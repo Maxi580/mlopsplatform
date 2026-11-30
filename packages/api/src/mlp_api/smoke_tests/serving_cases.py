@@ -16,6 +16,7 @@ from mlp_api.pipelines.lifecycle import pipeline, set_pipeline, unfinished
 from mlp_api.smoke_tests.judge_case import judge_case_result
 from mlp_api.smoke_tests.lifecycle import is_smoke_test
 from mlp_api.smoke_tests.proxy_cases import proxy_case_result
+from mlp_api.smoke_tests.router_case import router_case_result
 from mlp_api.smoke_tests.traces import is_traced_in_full
 from mlp_core import config
 from mlp_core.endpoint_spec import EndpointSpec
@@ -40,6 +41,8 @@ def run_serving_cases(state) -> None:
                 continue
             if case == config.SMOKE_TEST_JUDGE_CASE:
                 cases[case] = judge_case_result(state, row.name, row.request[case])
+            elif case == config.SMOKE_TEST_ROUTER_CASE:
+                cases[case] = router_case_result(state, row.name, row.request[case])
             elif case in config.SMOKE_TEST_PROXY_CASES:
                 model = row.request[case]["model"]
                 cases[case] = proxy_case_result(state, row.name, case, model)

@@ -6,6 +6,7 @@ import {
   RefreshCw,
   RotateCcw,
   Square,
+  Tags,
   Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -51,6 +52,8 @@ import {
 } from "./endpoint";
 import JudgeSettings from "./JudgeSettings";
 import JudgingForm from "./JudgingForm";
+import ProfileForm from "./ProfileForm";
+import RouterSettings from "./RouterSettings";
 import SpeculatorPicker, { type Speculative } from "./SpeculatorPicker";
 
 type Notice = { text: string; failed: boolean };
@@ -159,7 +162,7 @@ export default function ServingPage() {
                   endpoint={endpoint}
                   tokensPerSecond={tokensPerSecond[endpoint.name]}
                   judgeRunning={judgeRunning}
-                  onJudging={(text, failed) => {
+                  onSaved={(text, failed) => {
                     setNotice({ text, failed });
                     return endpoints.reload();
                   }}
@@ -181,6 +184,21 @@ export default function ServingPage() {
           judging is enabled, on the platform's GPUs per Endpoint.
         </p>
         <JudgeSettings
+          onSaved={(text, failed) => {
+            setNotice({ text, failed });
+            endpoints.reload();
+          }}
+        />
+      </section>
+
+      <section className="storage-section">
+        <h2>Router</h2>
+        <p className="muted">
+          One URL that sends each chat to the running Endpoint that fits it best, as a Decision
+          Model rates it by the Endpoints' Profiles; clients call it with model <code>auto</code>.
+        </p>
+        <RouterSettings
+          endpoints={endpoints.data ?? []}
           onSaved={(text, failed) => {
             setNotice({ text, failed });
             endpoints.reload();
@@ -236,7 +254,7 @@ function EndpointRow({
   endpoint,
   tokensPerSecond,
   judgeRunning,
-  onJudging,
+  onSaved,
   onStop,
   onRestart,
   onRefreshKey,
@@ -245,26 +263,27 @@ function EndpointRow({
   endpoint: Endpoint;
   tokensPerSecond?: number | null;
   judgeRunning: boolean;
-  onJudging: (text: string, failed: boolean) => Promise<void>;
+  onSaved: (text: string, failed: boolean) => Promise<void>;
   onStop: (name: string) => void;
   onRestart: (name: string, gpuShare: string) => void;
   onRefreshKey: (name: string) => void;
   onDelete: (name: string) => void;
 }) {
   const [judgingOpen, setJudgingOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const stopped = endpoint.status === "stopped";
-  // The API starts and stops the Judge as judging is switched, and only it calls the Judge.
-  const managed = endpoint.judge;
+  // The API starts and stops the Judge and the hosted Decision Model, and only it calls them.
+  const managed = endpoint.judge || endpoint.decision_model;
   const { stats } = endpoint;
   const started = endpoint.created_at.slice(0, 16).replace("T", " ");
   return (
     <>
-      <tr className={judgingOpen ? "judging-open" : undefined}>
+      <tr className={judgingOpen || profileOpen ? "judging-open" : undefined}>
         <td className="pipeline-name" title={endpoint.name}>
           <span className="cut-off-name">
             {managed ? (
-              <strong>Judge</strong>
+              <strong>{endpoint.judge ? "Judge" : "Decision Model"}</strong>
             ) : (
               <Link to={`/serving/${endpoint.name}`}>{endpoint.name}</Link>
             )}
@@ -311,8 +330,9 @@ function EndpointRow({
           <td />
         ) : (
           <EndpointActions
-            {...{ endpoint, judgingOpen, restarting, onStop, onDelete }}
+            {...{ endpoint, judgingOpen, profileOpen, restarting, onStop, onDelete }}
             onToggleJudging={() => setJudgingOpen(!judgingOpen)}
+            onToggleProfile={() => setProfileOpen(!profileOpen)}
             onToggleRestarting={() => setRestarting(!restarting)}
           />
         )}
@@ -344,8 +364,19 @@ function EndpointRow({
           <td colSpan={11}>
             <JudgingForm
               endpoint={endpoint}
-              onSaved={onJudging}
+              onSaved={onSaved}
               onClose={() => setJudgingOpen(false)}
+            />
+          </td>
+        </tr>
+      )}
+      {profileOpen && (
+        <tr className="judging-open">
+          <td colSpan={11}>
+            <ProfileForm
+              endpoint={endpoint}
+              onSaved={onSaved}
+              onClose={() => setProfileOpen(false)}
             />
           </td>
         </tr>
@@ -357,16 +388,20 @@ function EndpointRow({
 function EndpointActions({
   endpoint,
   judgingOpen,
+  profileOpen,
   restarting,
   onToggleJudging,
+  onToggleProfile,
   onToggleRestarting,
   onStop,
   onDelete,
 }: {
   endpoint: Endpoint;
   judgingOpen: boolean;
+  profileOpen: boolean;
   restarting: boolean;
   onToggleJudging: () => void;
+  onToggleProfile: () => void;
   onToggleRestarting: () => void;
   onStop: (name: string) => void;
   onDelete: (name: string) => void;
@@ -381,6 +416,14 @@ function EndpointActions({
         onClick={onToggleJudging}
       >
         <Gavel size={14} /> Judge
+      </button>
+      <button
+        type="button"
+        className="button ghost small"
+        aria-expanded={profileOpen}
+        onClick={onToggleProfile}
+      >
+        <Tags size={14} /> Profile
       </button>
       {(stopped || endpoint.status === "failed") && (
         <button

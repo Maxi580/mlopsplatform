@@ -55,6 +55,7 @@ SERVING_CASES = [
     *(f"serve-{case}" for case in SPECULATE_CASES),
     *PROXY_CASES,
     "judge",
+    "serve-router",
 ]
 # Every Phase algorithm with every method of the `hf` backend, and those `unsloth` trains; online
 # RL trains no `qlora`.
@@ -783,6 +784,7 @@ def test_a_custom_smoke_test_can_serve_without_finetuning(logged_in_api, qwen_on
         "serve-ngram",
         *PROXY_CASES,
         "judge",
+        "serve-router",
     ]
     assert list(running_endpoints(logged_in_api)) == [
         *(f"{name}-{case}" for case in reversed(PROXY_CASES)),
@@ -1307,3 +1309,65 @@ def test_a_finished_smoke_test_deletes_its_test_harnesses(
     names = {found["name"] for found in logged_in_api.get(api_paths.HARNESSES).json()}
     assert not any(found.startswith(name) for found in names)
     assert not any(found.startswith(name) for found in runner.harnesses)
+
+
+@pytest.fixture
+def decision_model_on_the_hub(hugging_face, qwen_on_the_hub):
+    hugging_face.models["Qwen/Qwen3-4B-Instruct-2507"] = hugging_face.models[QWEN]
+
+
+def router_endpoints(name: str) -> list[str]:
+    return [f"{name}-router-sql", f"{name}-router-german"]
+
+
+def test_the_router_case_routes_a_chat_to_one_of_its_endpoints_then_switches_the_router_back(
+    logged_in_api, decision_model_on_the_hub, cluster
+):
+    name = start(logged_in_api, {"serving": True}).json()["name"]
+    reconcile(logged_in_api)
+    started = logged_in_api.get(api_paths.ROUTER).json()
+    listed = {e["name"]: e for e in logged_in_api.get(api_paths.ENDPOINTS).json()}
+    for endpoint in [*router_endpoints(name), "decision-model"]:
+        cluster.endpoint_states[endpoint] = "running"
+        cluster.metrics[endpoint] = SERVED
+
+    reconcile(logged_in_api)
+
+    assert (started["enabled"], started["status"]) == (True, "pending")
+    sql, german = (listed[endpoint]["profile"]["tags"] for endpoint in router_endpoints(name))
+    assert (sql, german) == (["sql"], ["german"])
+    assert smoke_test(logged_in_api)["cases"]["serve-router"] == "passed"
+    [routed] = cluster.routed_requests
+    assert routed["allowed_endpoints"] == router_endpoints(name)
+    assert logged_in_api.get(api_paths.ROUTER).json()["enabled"] is False
+    assert not {"decision-model", *router_endpoints(name)} & set(cluster.endpoints)
+
+
+def test_the_router_case_fails_unless_the_decision_model_runs_and_keeps_the_users_router(
+    logged_in_api, decision_model_on_the_hub, cluster
+):
+    logged_in_api.put(api_paths.ROUTER, json={"enabled": False, "prompt": "Mine."})
+    name = start(logged_in_api, {"serving": True}).json()["name"]
+    reconcile(logged_in_api)
+    for endpoint in router_endpoints(name):
+        cluster.endpoint_states[endpoint] = "running"
+    cluster.endpoint_states["decision-model"] = "failed"
+
+    reconcile(logged_in_api)
+
+    assert smoke_test(logged_in_api)["cases"]["serve-router"] == "failed"
+    router = logged_in_api.get(api_paths.ROUTER).json()
+    assert (router["enabled"], router["prompt"]) == (False, "Mine.")
+
+
+def test_a_finished_smoke_test_switches_the_router_back_if_its_router_case_never_did(
+    logged_in_api, decision_model_on_the_hub, cluster
+):
+    start(logged_in_api, {"serving": True})
+    reconcile(logged_in_api)
+    logged_in_api.post(api_paths.CANCEL_PIPELINE.format(id=smoke_test(logged_in_api)["id"]))
+
+    reconcile(logged_in_api)
+
+    assert logged_in_api.get(api_paths.ROUTER).json()["enabled"] is False
+    assert "decision-model" not in cluster.endpoints

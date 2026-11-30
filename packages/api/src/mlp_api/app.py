@@ -21,6 +21,7 @@ from mlp_api import (
     model_cache_routes,
     models_routes,
     pipelines_routes,
+    router_routes,
     settings_routes,
     smoke_tests_routes,
     storage_routes,
@@ -87,6 +88,7 @@ app.include_router(gpu_usage_routes.router)
 app.include_router(harnesses_routes.router)
 app.include_router(health_routes.router)
 app.include_router(judge_routes.router)
+app.include_router(router_routes.router)
 app.include_router(model_cache_routes.router)
 app.include_router(models_routes.router)
 app.include_router(pipelines_routes.router)

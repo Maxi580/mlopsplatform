@@ -47,7 +47,10 @@ export const endpointRequests = (name: string, query: string) =>
   `/endpoints/${name}/requests${query ? `?${query}` : ""}`;
 export const endpointRequest = (name: string, traceId: string) =>
   `/endpoints/${name}/requests/${traceId}`;
+export const endpointProfile = (name: string) => `${endpointByName(name)}/profile`;
 export const JUDGE = "/judge";
+export const ROUTER = "/router";
+export const REFRESH_ROUTER_KEY = "/router/key/refresh";
 export const endpointHarnesses = (name: string) => `${endpointByName(name)}/harnesses`;
 export const endpointDocuments = (name: string) => `${endpointByName(name)}/documents`;
 export const endpointDocument = (name: string, document: string) =>

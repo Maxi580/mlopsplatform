@@ -11,6 +11,7 @@ from mlp_api.endpoints.endpoint_model import EndpointModel, add_drafter, find_en
 from mlp_api.endpoints.history_retention import delete_endpoint_history
 from mlp_api.endpoints.keys import new_endpoint_key
 from mlp_api.endpoints.manifests import endpoint_manifests
+from mlp_api.endpoints.profile import EndpointProfile, find_parameter_count
 from mlp_api.endpoints.table import endpoint, not_stopped
 from mlp_api.gpu_usage.machines import find_gpu
 from mlp_api.harnesses.endpoint_harnesses import refuse_unrunnable_harnesses
@@ -39,7 +40,13 @@ class EndpointConflict(Exception):
     pass
 
 
-def start_endpoint(state, name: str, spec: EndpointSpec, smoke_test: bool = False) -> dict:
+def start_endpoint(
+    state,
+    name: str,
+    spec: EndpointSpec,
+    smoke_test: bool = False,
+    profile: EndpointProfile | None = None,
+) -> dict:
     """The new Endpoint, pending until vLLM is ready; ValueError if its model can't be served."""
     with endpoints_lock:
         # 1. The name is free until the Endpoint with it is deleted.
@@ -67,6 +74,7 @@ def start_endpoint(state, name: str, spec: EndpointSpec, smoke_test: bool = Fals
                     uses=model.references,
                     status="pending",
                     created_at=datetime.now(UTC),
+                    **(profile or EndpointProfile()).model_dump(),
                 )
             )
 
@@ -194,8 +202,8 @@ def create_endpoint_objects(
     # A Smoke Test's Endpoint waits for its GPU Share behind the Smoke Test's other GPU jobs.
     if smoke_test:
         environment = replace(environment, gpu_queue=environment.smoke_test_gpu_queue)
-    # Only the API calls the Judge, so it has no route, and its answers aren't traced.
-    judge = name == config.JUDGE_ENDPOINT_NAME
+    # Only the API calls its own Endpoints, so they have no route, and their answers aren't traced.
+    platform = name in config.PLATFORM_ENDPOINT_NAMES
     manifests = endpoint_manifests(
         name,
         endpoint_uuid,
@@ -204,13 +212,18 @@ def create_endpoint_objects(
         state.settings.gpu_request(serving_share(spec)),
         state.settings.model_cache_size,
         environment,
-        None if judge else traces_experiment_id(state, name),
-        routed=not judge,
+        None if platform else traces_experiment_id(state, name),
+        routed=not platform,
     )
-    # The Endpoint Proxy offers tools only where vLLM reads tool calls.
+    # The Endpoint Proxy offers tools only where vLLM reads tool calls; the Router prefers the
+    # larger model.
+    parameters = find_parameter_count(
+        spec.model, state.hugging_face, state.model_registry, state.object_store
+    )
     with state.engine.begin() as connection:
         statement = update(endpoint).where(endpoint.c.name == name, not_stopped)
-        connection.execute(statement.values(tool_parser=tool_parser(spec, model)))
+        values = {"tool_parser": tool_parser(spec, model), "parameter_count": parameters}
+        connection.execute(statement.values(**values))
     try:
         cluster.create_endpoint(manifests)
     except Exception as error:
@@ -313,6 +326,14 @@ def endpoint_summary(row, domain: str) -> dict:
         "key": row.key,
         "created_at": row.created_at.isoformat(),
         "judge": row.name == config.JUDGE_ENDPOINT_NAME,
+        "decision_model": row.name == config.DECISION_MODEL_ENDPOINT_NAME,
+        "profile": {"tags": row.tags or [], "notes": row.notes or []},
+        # Read-only: what the API found out about it at start.
+        "derived": {
+            "parameter_count": row.parameter_count,
+            "tools": row.tool_parser is not None,
+            "max_model_len": row.spec.get("max_model_len"),
+        },
         "judging": {
             "judged": row.judged,
             "every": row.judge_every,

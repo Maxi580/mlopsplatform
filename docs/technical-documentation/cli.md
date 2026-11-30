@@ -81,6 +81,7 @@ A Dataset is one JSONL file, versioned on every upload (`chat@1`, `chat@2`, …)
 | Command | What it does |
 |---|---|
 | `mlp endpoints` | Every Endpoint with model, status and URL. |
+| `mlp endpoints show chat` | Its model, URL, Profile, size, tool calling and length. |
 | `mlp endpoints start model:qwen-sft@1 --name chat` | Serves a Model Version (or `hf:...` for a Base Model). |
 | `mlp endpoints start ... -o max_model_len=8192` | The same with vLLM options. |
 | `mlp endpoints key chat` | Prints its Endpoint Key. |
@@ -91,6 +92,7 @@ A Dataset is one JSONL file, versioned on every upload (`chat@1`, `chat@2`, …)
 | `mlp endpoints harnesses chat python json-enforcer` | Changes its [Harnesses](harnesses.md) while it runs. |
 | `mlp endpoints documents chat` | Lists its [Documents](harnesses.md#documents). |
 | `mlp endpoints documents chat --add handbook.pdf --delete old.md` | Uploads and deletes Documents; `--download faq.md` saves one's text. |
+| `mlp endpoints profile chat --tag sql --note "Strengths=Revenue SQL"` | Adds tags and notes the Router chooses by; `--remove-tag`, `--remove-note <label>`. |
 
 Call an Endpoint with any OpenAI client:
 
@@ -100,6 +102,27 @@ from openai import OpenAI
 client = OpenAI(base_url="https://<domain>/serving/<id>/v1", api_key="<Endpoint Key>")
 client.chat.completions.create(model="chat", messages=[{"role": "user", "content": "Hi"}])
 ```
+
+## Router
+
+One URL for all Endpoints: it sends each chat to the running Endpoint that fits it best.
+
+| Command | What it does |
+|---|---|
+| `mlp router on` · `mlp router off` | Switches it on or off. |
+| `mlp router show` | Its settings, URL and Decision Model. |
+| `mlp router key [--refresh]` | Prints its Router Key, or a new one. |
+| `mlp router decision-model --endpoint chat` | Uses a running Endpoint to choose. |
+| `mlp router decision-model --host hf:Qwen/Qwen3-4B-Instruct-2507 [--gpu-share 0.2]` | Lets the platform host the model that chooses. |
+| `mlp router prompt prompt.txt` | Your part of its instructions. |
+
+```python
+client = OpenAI(base_url="https://<domain>/router/v1", api_key="<Router Key>")
+answer = client.chat.completions.create(model="auto", messages=[{"role": "user", "content": "Hi"}])
+answer.model  # the Endpoint that answered
+```
+
+Add `extra_body={"allowed_endpoints": ["sql", "chat"]}` to choose only among those.
 
 ## Harnesses
 

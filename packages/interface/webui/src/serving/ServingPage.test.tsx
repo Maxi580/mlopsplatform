@@ -72,6 +72,9 @@ const chat: Endpoint = {
   spec: { model: "model:qwen-sft@2" },
   stats: null,
   judge: false,
+  decision_model: false,
+  profile: { tags: [], notes: [] },
+  derived: { parameter_count: null, tools: false, max_model_len: null },
   judging: { judged: false, every: 10, max_per_hour: 60 },
 };
 const stats: EndpointStatsSummary = {
@@ -260,11 +263,11 @@ test("an Endpoint that did not fail shows no failure or log", async () => {
 });
 
 test.each([
-  ["running", ["Judge", "Stop"]],
-  ["pending", ["Judge", "Stop"]],
-  ["waiting for GPU", ["Judge", "Stop"]],
-  ["failed", ["Judge", "Restart", "Stop"]],
-  ["stopped", ["Judge", "Restart", "Delete chat"]],
+  ["running", ["Judge", "Profile", "Stop"]],
+  ["pending", ["Judge", "Profile", "Stop"]],
+  ["waiting for GPU", ["Judge", "Profile", "Stop"]],
+  ["failed", ["Judge", "Profile", "Restart", "Stop"]],
+  ["stopped", ["Judge", "Profile", "Restart", "Delete chat"]],
 ])("a %s Endpoint's row offers %j", async (status, actions) => {
   fakeApi({ ...routes, "GET /endpoints": [200, [{ ...chat, status }]] });
   renderApp("/serving");
@@ -1041,4 +1044,116 @@ test("an Endpoint starts with its system prompt and Harnesses in the order picke
     harnesses: ["json-enforcer", "weather"],
     harness_limits: { tool_calls: 20 },
   });
+});
+
+test("an Endpoint's Profile opens in its row, shows the derived facts and saves tags and notes", async () => {
+  const user = userEvent.setup();
+  const profiled = {
+    ...chat,
+    profile: { tags: ["sql"], notes: [{ label: "Strengths", text: "Revenue" }] },
+    derived: { parameter_count: 7.6e9, tools: true, max_model_len: 32768 },
+  };
+  const calls = fakeApi({
+    ...routes,
+    "GET /endpoints": [200, [profiled]],
+    "PUT /endpoints/chat/profile": [200, profiled],
+  });
+  renderApp("/serving");
+
+  const row = (await screen.findByText("chat")).closest("tr")!;
+  await user.click(within(row).getByRole("button", { name: "Profile" }));
+  const form = row.nextElementSibling as HTMLElement;
+  expect(within(form).getByText("7.6B")).toBeInTheDocument();
+  expect(within(form).getByText("32768")).toBeInTheDocument();
+  await user.type(within(form).getByRole("textbox", { name: "New tag" }), "warehouse{Enter}");
+  await user.click(within(form).getByRole("button", { name: "Remove tag sql" }));
+  await user.click(within(form).getByRole("button", { name: /Add note/ }));
+  await user.type(within(form).getByRole("textbox", { name: "Label of note 2" }), "Language");
+  await user.type(within(form).getByRole("textbox", { name: "Text of note 2" }), "English");
+  await user.click(within(form).getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(calls.find((call) => call.route === "PUT /endpoints/chat/profile")?.body).toEqual({
+      tags: ["warehouse"],
+      notes: [
+        { label: "Strengths", text: "Revenue" },
+        { label: "Language", text: "English" },
+      ],
+    }),
+  );
+});
+
+const ROUTER_OFF = {
+  enabled: false,
+  decision_model: {
+    endpoint: null,
+    host: "hf:Qwen/Qwen3-4B-Instruct-2507",
+    gpu_memory_utilization: null,
+  },
+  prompt: "Prefer specialists.",
+  fixed_prompt: "You route a user's request.",
+  url: "https://platform.test/router/v1",
+  key: "router-key",
+  status: null,
+  model: null,
+};
+
+test("the Router switches on with a running Endpoint as its Decision Model and its prompt", async () => {
+  const user = userEvent.setup();
+  let stored: object = ROUTER_OFF;
+  const calls = fakeApi({
+    ...routes,
+    "GET /router": () => [200, stored],
+    "PUT /router": (body: object) => {
+      stored = { ...ROUTER_OFF, ...body };
+      return [200, stored];
+    },
+  });
+  renderApp("/serving");
+
+  const toggle = await screen.findByRole("button", { name: "Router is deactivated" });
+  expect(screen.getByText("You route a user's request.")).toBeInTheDocument();
+  await user.click(screen.getByRole("radio", { name: /Use a running Endpoint/ }));
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "Decision Model Endpoint" }),
+    "chat",
+  );
+  const prompt = screen.getByRole("textbox", { name: /Your prompt/ });
+  await user.clear(prompt);
+  await user.type(prompt, "Prefer German models.");
+  await user.click(toggle);
+
+  await waitFor(() =>
+    expect(calls.find((call) => call.route === "PUT /router")?.body).toEqual({
+      enabled: true,
+      decision_model: { endpoint: "chat" },
+      prompt: "Prefer German models.",
+    }),
+  );
+  expect(await screen.findByRole("button", { name: "Router is activated" })).toBeInTheDocument();
+});
+
+test("the Router's key can be refreshed", async () => {
+  const user = userEvent.setup();
+  const calls = fakeApi({
+    ...routes,
+    "GET /router": [200, ROUTER_OFF],
+    "POST /router/key/refresh": [200, ROUTER_OFF],
+  });
+  renderApp("/serving");
+
+  await user.click(await screen.findByRole("button", { name: "Refresh Router Key" }));
+
+  await waitFor(() =>
+    expect(calls.some((call) => call.route === "POST /router/key/refresh")).toBe(true),
+  );
+});
+
+test("the hosted Decision Model is labelled in the list, without buttons", async () => {
+  const hosted = { ...chat, name: "decision-model", decision_model: true };
+  fakeApi({ ...routes, "GET /endpoints": [200, [hosted]] });
+  renderApp("/serving");
+
+  const row = (await screen.findByText("Decision Model", { selector: "strong" })).closest("tr")!;
+  expect(within(row).queryByRole("button", { name: "Profile" })).not.toBeInTheDocument();
 });

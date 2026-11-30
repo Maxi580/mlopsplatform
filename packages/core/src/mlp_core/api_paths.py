@@ -5,6 +5,8 @@ LOGOUT = "/auth/logout"
 VERIFY = "/auth/verify"
 # Traefik asks it whether a request carries the Endpoint Key of the Endpoint it goes to.
 VERIFY_ENDPOINT_KEY = "/auth/verify-endpoint-key"
+# And whether a Router request carries the Router Key, while the Router is on.
+VERIFY_ROUTER_KEY = "/auth/verify-router-key"
 SCHEMA = "/schema"
 BENCHMARKS = "/benchmarks"
 SETTINGS = "/settings"
@@ -46,7 +48,13 @@ ENDPOINT_REQUESTS = "/endpoints/{name}/requests"
 ENDPOINT_REQUEST = "/endpoints/{name}/requests/{trace_id}"
 REFRESH_ENDPOINT_KEY = "/endpoints/{name}/refresh-key"
 ENDPOINT_JUDGING = "/endpoints/{name}/judging"
+ENDPOINT_PROFILE = "/endpoints/{name}/profile"
 JUDGE = "/judge"
+ROUTER = "/router"
+REFRESH_ROUTER_KEY = "/router/key/refresh"
+# The running Endpoints the Router chooses from, which only the Endpoint Proxy reads, with the
+# internal token.
+ROUTER_CANDIDATES = "/router/candidates"
 # Under an Endpoint's own URL and opened by its Endpoint Key; its route goes to the API.
 ENDPOINT_FEEDBACK = "/serving/{uuid}/v1/feedback"
 HARNESSES = "/harnesses"

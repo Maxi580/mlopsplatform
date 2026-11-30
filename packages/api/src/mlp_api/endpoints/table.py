@@ -1,4 +1,4 @@
-from sqlalchemy import JSON, Boolean, Column, DateTime, Integer, String, Table
+from sqlalchemy import JSON, BigInteger, Boolean, Column, DateTime, Integer, String, Table
 
 from mlp_api.storage.database import metadata
 from mlp_core import config
@@ -34,5 +34,10 @@ endpoint = Table(
     Column("tool_parser", String),
     # New on every change to its Documents, so the Endpoint Proxy reads them again; None for none.
     Column("documents_version", String),
+    # Its Endpoint Profile, written by its users; None for none.
+    Column("tags", JSON),
+    Column("notes", JSON),
+    # Its model's parameters, read at start; None if its files don't say.
+    Column("parameter_count", BigInteger),
 )
 not_stopped = endpoint.c.status != "stopped"

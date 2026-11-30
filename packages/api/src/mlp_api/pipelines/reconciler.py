@@ -13,6 +13,7 @@ from mlp_api.judge.lifecycle import reconcile_judge
 from mlp_api.pipelines.failure import failure_reason
 from mlp_api.pipelines.lifecycle import pipeline, pipeline_secret_name, set_pipeline, unfinished
 from mlp_api.pipelines.mlflow_run import log_pipeline_request
+from mlp_api.router.lifecycle import reconcile_router
 from mlp_api.smoke_tests.cases import case_results, has_pending_serving_cases
 from mlp_api.smoke_tests.lifecycle import clean_up_smoke_tests
 from mlp_api.smoke_tests.serving_cases import run_serving_cases
@@ -40,6 +41,10 @@ def reconcile_once(state) -> None:
     except Exception:
         # The rest of the round goes on; the next one tries again.
         logger.exception("Keeping the Judge running failed")
+    try:
+        reconcile_router(state)
+    except Exception:
+        logger.exception("Keeping the hosted Decision Model running failed")
     sample_endpoint_stats(state, now)
     trim_endpoint_history(state, now)
     trim_harness_calls(state.engine, now)

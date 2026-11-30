@@ -94,6 +94,8 @@ class FakeHuggingFace:
         # What every search finds, and each search's word and token.
         self.search_results = []
         self.searches = []
+        # Repo -> its parameters, as its safetensors metadata counts them.
+        self.parameters = {}
 
     def find_model(self, repo, revision, token):
         self.lookups.append((repo, revision, token))
@@ -107,6 +109,9 @@ class FakeHuggingFace:
 
     def model_file(self, repo, commit, path, token):
         return self.files.get(repo, {}).get(path)
+
+    def parameter_count(self, repo, commit):
+        return self.parameters.get(repo)
 
     def dataset_file(self, repo, commit, path):
         return self.dataset_files[repo][path]
@@ -176,6 +181,9 @@ class FakeObjectStore:
 
     def read(self, bucket, key):
         return self.buckets[bucket][key]
+
+    def read_range(self, bucket, key, start, length):
+        return self.buckets[bucket][key][start : start + length]
 
     def objects_under(self, bucket, prefix):
         return {k: v for k, v in self.buckets[bucket].items() if k.startswith(prefix)}
@@ -487,6 +495,7 @@ class FakeCluster:
         # Endpoint name -> its vLLM's `/metrics` text; any other Endpoint is unreachable.
         self.metrics = {}
         self.chat_requests = []
+        self.routed_requests = []
         # Endpoint name -> the Harnesses header its latest chat request carried, and the steps
         # of its tool loop the Endpoint Proxy traces.
         self.harness_headers = {}
@@ -573,6 +582,19 @@ class FakeCluster:
             raise ConnectionError(f"endpoint-{name} timed out")
         self.asked.append((name, request))
         return self.answers.get(name, CHAT_ANSWER)
+
+    # Through the Router, which sends it to the first allowed Endpoint that answers and records its
+    # decision in that Endpoint's trace.
+    def send_routed_chat_request(self, request):
+        self.routed_requests.append(request)
+        chosen = next(name for name in request["allowed_endpoints"] if name in self.metrics)
+        forwarded = {key: value for key, value in request.items() if key != "allowed_endpoints"}
+        trace_id = self.send_chat_request(chosen, forwarded, f"endpoint/{chosen}")
+        decision = {"mlflow.spanOutputs": {"chosen": chosen}}
+        self.model_registry.trace_info(trace_id)["tags"]["source"] = "router"
+        [trace] = self.model_registry.batch_get_traces([trace_id])
+        trace["spans"].append(span(config.ROUTER_DECISION_SPAN, decision))
+        return trace_id, chosen
 
     # Through the Endpoint Proxy, which with vLLM records the request's trace in full.
     def send_chat_request(self, name, request, experiment_id, harnesses=None):

@@ -10,16 +10,19 @@ import {
 import { useState } from "react";
 import { pathOnThisOrigin } from "../address";
 import { errorMessage, useApi } from "../api";
-import { ENDPOINTS } from "../apiPaths";
+import { ENDPOINTS, ROUTER } from "../apiPaths";
 import {
+  AUTO_MODEL,
   CHAT_DEFAULTS,
   CHAT_SOURCE,
   ENDPOINT_LIST_REFRESH_MS,
   HARNESS_WARNING_HEADER,
+  ROUTER_DECISION_HEADER,
   SOURCE_HEADER,
   TRACE_ID_HEADER,
 } from "../config";
 import type { Endpoint } from "../serving/endpoint";
+import type { Router } from "../serving/RouterSettings";
 
 type Rating = "up" | "down";
 // A tool call, its result, or a Subagent starting or ending, as the Endpoint Proxy streams it.
@@ -32,17 +35,25 @@ type Turn = {
   // Why a Harness was skipped, and why the answer was blocked or stopped.
   warnings?: string[];
   error?: string;
-  // The answer's Request Trace, which Feedback refers to.
+  // The answer's Request Trace, which Feedback refers to, and the Endpoint the Router chose.
   traceId?: string;
+  answeredBy?: string;
   rating?: Rating;
 };
 type Settings = { system: string; temperature: string; max_tokens: string };
+// Where a chat goes: an Endpoint's URL and key under its name, or the Router's with `auto`.
+type Target = { url: string; key: string; model: string };
+// The picker's value for the Router, which no Endpoint name can be.
+const ROUTER_CHOICE = "Router";
 
 /** A basic chat with a running Endpoint, through its URL and key, so it is traced like any
  * client's; the history lives in this page only. */
 export default function ChatPage() {
   const endpoints = useApi<Endpoint[]>(ENDPOINTS, ENDPOINT_LIST_REFRESH_MS).data;
-  const running = (endpoints ?? []).filter((found) => found.status === "running" && !found.judge);
+  const router = useApi<Router>(ROUTER, ENDPOINT_LIST_REFRESH_MS).data;
+  const running = (endpoints ?? []).filter(
+    (found) => found.status === "running" && !found.judge && !found.decision_model,
+  );
   const [name, setName] = useState("");
   const [settings, setSettings] = useState<Settings>(CHAT_DEFAULTS);
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -50,16 +61,20 @@ export default function ChatPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const endpoint = running.find((found) => found.name === name);
+  const target: Target | undefined =
+    name === ROUTER_CHOICE && router?.enabled
+      ? { url: router.url, key: router.key, model: AUTO_MODEL }
+      : endpoint && { url: endpoint.url, key: endpoint.key, model: endpoint.name };
 
   async function send() {
-    if (!endpoint || !draft.trim()) return;
+    if (!target || !draft.trim()) return;
     const history: Turn[] = [...turns, { role: "user", content: draft }];
     setTurns([...history, { role: "assistant", content: "" }]);
     setDraft("");
     setBusy(true);
     setError(undefined);
     try {
-      await streamAnswer(endpoint, settings, history, (answer) => setTurns([...history, answer]));
+      await streamAnswer(target, settings, history, (answer) => setTurns([...history, answer]));
     } catch (failure) {
       // Undone, so sending again repeats it instead of sending an empty answer as history.
       setTurns(turns);
@@ -71,12 +86,16 @@ export default function ChatPage() {
 
   async function rate(index: number, rating: Rating) {
     const turn = turns[index];
-    if (!endpoint || !turn.traceId) return;
+    // A routed answer's Feedback goes to the Endpoint that answered it.
+    const rated = turn.answeredBy
+      ? running.find((found) => found.name === turn.answeredBy)
+      : endpoint;
+    if (!rated || !turn.traceId) return;
     setError(undefined);
     try {
-      const response = await fetch(`${pathOnThisOrigin(endpoint.url)}/feedback`, {
+      const response = await fetch(`${pathOnThisOrigin(rated.url)}/feedback`, {
         method: "POST",
-        headers: { authorization: `Bearer ${endpoint.key}`, "content-type": "application/json" },
+        headers: { authorization: `Bearer ${rated.key}`, "content-type": "application/json" },
         body: JSON.stringify({ trace_id: turn.traceId, rating }),
       });
       if (!response.ok) throw new Error(`The Feedback was refused (${response.status})`);
@@ -92,8 +111,8 @@ export default function ChatPage() {
         <div>
           <h1>Chat</h1>
           <p className="muted">
-            Try a running Endpoint; the chat goes through its URL, so it is traced with source chat
-            and judged like any request, and is gone once you leave.
+            Try a running Endpoint, or the Router, which picks one; the chat goes through its URL,
+            so it is traced and judged like any request, and is gone once you leave.
           </p>
         </div>
       </header>
@@ -109,6 +128,7 @@ export default function ChatPage() {
             }}
           >
             <option value="">Pick a running Endpoint</option>
+            {router?.enabled && <option value={ROUTER_CHOICE}>Router</option>}
             {running.map((found) => (
               <option key={found.name}>{found.name}</option>
             ))}
@@ -156,7 +176,10 @@ export default function ChatPage() {
           // Turns have no IDs, and their order never changes.
           // biome-ignore lint/suspicious/noArrayIndexKey: see above.
           <div key={index} className={`chat-message ${turn.role}`}>
-            <span className="muted">{turn.role}</span>
+            <span className="muted">
+              {turn.role}
+              {turn.answeredBy && ` · answered by ${turn.answeredBy}`}
+            </span>
             {!!turn.warnings?.length && (
               <p className="banner warning">
                 <TriangleAlert size={16} /> {turn.warnings.join("; ")}
@@ -230,10 +253,10 @@ export default function ChatPage() {
           aria-label="Message"
           rows={3}
           value={draft}
-          disabled={!endpoint}
+          disabled={!target}
           onChange={(event) => setDraft(event.target.value)}
         />
-        <button type="submit" className="button primary" disabled={!endpoint || busy}>
+        <button type="submit" className="button primary" disabled={!target || busy}>
           {busy ? <LoaderCircle className="spin" size={16} /> : <Send size={16} />} Send
         </button>
       </form>
@@ -241,24 +264,25 @@ export default function ChatPage() {
   );
 }
 
-/** Streams the Endpoint's answer to the history, handing each update of it to `onAnswer`. */
+/** Streams the Endpoint's or Router's answer to the history, handing each update of it to
+ * `onAnswer`. */
 async function streamAnswer(
-  endpoint: Endpoint,
+  target: Target,
   settings: Settings,
   history: Turn[],
   onAnswer: (answer: Turn) => void,
 ) {
   // 1. The request, with the settings that are set.
   const system = settings.system.trim() ? [{ role: "system", content: settings.system }] : [];
-  const response = await fetch(`${pathOnThisOrigin(endpoint.url)}/chat/completions`, {
+  const response = await fetch(`${pathOnThisOrigin(target.url)}/chat/completions`, {
     method: "POST",
     headers: {
-      authorization: `Bearer ${endpoint.key}`,
+      authorization: `Bearer ${target.key}`,
       "content-type": "application/json",
       [SOURCE_HEADER]: CHAT_SOURCE,
     },
     body: JSON.stringify({
-      model: endpoint.name,
+      model: target.model,
       stream: true,
       messages: [...system, ...history.map(({ role, content }) => ({ role, content }))],
       ...(settings.temperature && { temperature: Number(settings.temperature) }),
@@ -268,6 +292,8 @@ async function streamAnswer(
   // 2. A Harness's refusal is the answer's error; a skipped Harness is a warning.
   const answer: Turn = { role: "assistant", content: "", reasoning: "", steps: [] };
   answer.traceId = response.headers.get(TRACE_ID_HEADER) ?? undefined;
+  const decision = response.headers.get(ROUTER_DECISION_HEADER);
+  if (decision) answer.answeredBy = JSON.parse(decision).chosen;
   const warning = response.headers.get(HARNESS_WARNING_HEADER);
   answer.warnings = warning ? warning.split(" | ") : [];
   if (!response.ok || !response.body) {

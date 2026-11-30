@@ -265,3 +265,82 @@ def test_documents_deletes_uploads_and_downloads_then_lists(
     posted = [body for path, body in fake_api.received if path == documents and body]
     assert b'filename="scan.pdf"' in posted[0] and b"%PDF-1.4 scan" in posted[0]
     assert (one, f"Bearer {TOKEN}") in fake_api.received
+
+
+PROFILED = {
+    **ENDPOINT,
+    "profile": {"tags": ["sql"], "notes": [{"label": "Strengths", "text": "Revenue SQL"}]},
+    "derived": {"parameter_count": 7_615_616_512, "tools": True, "max_model_len": 32768},
+}
+
+
+def test_profile_adds_tags_and_notes_to_what_the_endpoint_has(logged_in, fake_api):
+    path = api_paths.ENDPOINT_PROFILE.format(name="chat")
+    fake_api.answers[api_paths.ENDPOINTS] = (200, [PROFILED])
+    fake_api.answers[path] = (200, PROFILED)
+
+    result = mlp_endpoints(
+        "profile", "chat", "--tag", "warehouse", "--tag", "sql", "--note", "Language=English"
+    )
+
+    assert result.exit_code == 0, result.output
+    assert fake_api.received[-1] == (
+        path,
+        {
+            "tags": ["sql", "warehouse"],
+            "notes": [
+                {"label": "Strengths", "text": "Revenue SQL"},
+                {"label": "Language", "text": "English"},
+            ],
+        },
+    )
+
+
+def test_profile_replaces_a_note_by_its_label_and_removes_tags_and_notes(logged_in, fake_api):
+    path = api_paths.ENDPOINT_PROFILE.format(name="chat")
+    fake_api.answers[api_paths.ENDPOINTS] = (200, [PROFILED])
+    fake_api.answers[path] = (200, PROFILED)
+
+    result = mlp_endpoints(
+        "profile",
+        "chat",
+        "--remove-tag",
+        "sql",
+        "--note",
+        "Strengths=Dashboards",
+        "--remove-note",
+        "Language",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert fake_api.received[-1] == (
+        path,
+        {"tags": [], "notes": [{"label": "Strengths", "text": "Dashboards"}]},
+    )
+
+
+def test_a_note_needs_a_label(logged_in, fake_api):
+    fake_api.answers[api_paths.ENDPOINTS] = (200, [PROFILED])
+
+    result = mlp_endpoints("profile", "chat", "--note", "no label")
+
+    assert result.exit_code != 0
+    assert "Label=text" in result.output
+
+
+def test_show_prints_the_endpoint_its_profile_and_derived_facts(logged_in, fake_api):
+    fake_api.answers[api_paths.ENDPOINTS] = (200, [PROFILED])
+
+    result = mlp_endpoints("show", "chat")
+
+    assert result.exit_code == 0, result.output
+    for shown in (
+        "model:qwen-sft@1",
+        URL,
+        "Tags: sql",
+        "Strengths: Revenue SQL",
+        "Parameters: 7.6B",
+        "Calls tools: yes",
+        "Max model length: 32768",
+    ):
+        assert shown in result.output

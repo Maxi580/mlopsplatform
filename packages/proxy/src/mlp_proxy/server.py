@@ -13,9 +13,11 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
 from mlp_core import config
+from mlp_proxy import routing
 from mlp_proxy.endpoint_harnesses import endpoint_harnesses
 from mlp_proxy.harnessed_answer import CHAT_PATH, harnessed_response
 from mlp_proxy.request_trace import RequestTrace
+from mlp_proxy.routing import Candidate, Decision, NoCandidate
 
 app = FastAPI(title="Endpoint Proxy")
 # No timeout, as a long answer streams for as long as vLLM generates it.
@@ -25,22 +27,94 @@ client = httpx.AsyncClient(timeout=None)
 @app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"])
 async def proxy(path: str, request: Request) -> Response:
     """vLLM's answer, with the Endpoint's Harnesses run around its model; a chat or completion
-    request's is recorded in its Request Trace."""
-    # 1. Where it goes, which experiment traces it and what runs around the model, as the Endpoint
-    # Key check said; a chat gets the Endpoint's system prompt first.
+    request's is recorded in its Request Trace. The Router's go to the Endpoint it picks."""
+    # Where it goes and which experiment traces it, as the Endpoint or Router Key check said.
     upstream = request.headers.get(config.PROXY_UPSTREAM_HEADER)
     experiment_id = request.headers.get(config.PROXY_EXPERIMENT_HEADER)
+    if upstream == config.PROXY_ROUTED:
+        return await routed_response(path, request)
     if not upstream or not experiment_id:
         detail = "Only Endpoint routes reach the Endpoint Proxy, through the Endpoint Key check"
         return JSONResponse({"detail": detail}, status_code=502)
+    source = request.headers.get(config.PROXY_SOURCE_HEADER)
+    harnesses = request.headers.get(config.PROXY_HARNESSES_HEADER)
+    body = await request.body()
+    return await endpoint_response(path, request, body, upstream, experiment_id, harnesses, source)
+
+
+async def routed_response(path: str, request: Request) -> Response:
+    """The answer of the best fitting running Endpoint, as if the client had called it, naming
+    the candidates and the reason in a header."""
+    # 1. Only chats are routed.
+    if request.method != "POST" or f"/{path}" != CHAT_PATH:
+        return router_error(404, "The Router answers chat completions only")
+    try:
+        chat = json.loads(await request.body())
+    except ValueError:
+        return router_error(400, "The request is no JSON")
+
+    # 2. The candidates to try, best first.
+    try:
+        decision = await routing.routed_decision(
+            chat, await routing.current_router(), routing.ask_decision_model
+        )
+    except NoCandidate as missing:
+        return router_error(404, str(missing))
+    except httpx.HTTPError:
+        return router_error(502, "The Router can't read the running Endpoints")
+
+    # 3. Each in turn, as a request to it under its own name, until one answers.
+    forwarded = {key: value for key, value in chat.items() if key != "allowed_endpoints"}
+    for candidate in decision.ranked:
+        body = json.dumps({**forwarded, "model": candidate.name}).encode()
+        response = await endpoint_response(
+            path,
+            request,
+            body,
+            candidate.upstream,
+            candidate.experiment,
+            candidate.harnesses,
+            "router",
+            (decision, candidate),
+        )
+        # Only the proxy's own 502 says it didn't answer; anything else is its answer.
+        if response.status_code != 502 or isinstance(response, StreamingResponse):
+            break
+    response.headers[config.ROUTER_DECISION_HEADER] = json.dumps(
+        decision_outputs(decision, candidate) | {"candidates": decision.candidates}
+    )
+    return response
+
+
+def router_error(status: int, message: str) -> JSONResponse:
+    error = {"message": message, "type": "invalid_request_error", "code": status}
+    return JSONResponse({"error": error}, status)
+
+
+def decision_outputs(decision: Decision, chosen: Candidate) -> dict:
+    return {"fitting": decision.fitting, "chosen": chosen.name, "reason": decision.reason}
+
+
+async def endpoint_response(
+    path: str,
+    request: Request,
+    body: bytes,
+    upstream: str,
+    experiment_id: str,
+    harnesses: str | None,
+    source: str | None,
+    routed: tuple[Decision, Candidate] | None = None,
+) -> Response:
+    """The Endpoint's answer, as its Endpoint Key check routes it; a routed one's trace holds the
+    Router's decision."""
+    # 1. What runs around the model; a chat gets the Endpoint's system prompt first.
     headers = {
         key: value
         for key, value in request.headers.items()
         if key.lower() not in config.PROXY_DROPPED_REQUEST_HEADERS
     }
     traced = request.method == "POST" and f"/{path}" in config.PROXY_TRACED_PATHS
-    endpoint = endpoint_harnesses(request.headers.get(config.PROXY_HARNESSES_HEADER))
-    body = await request.body()
+    endpoint = endpoint_harnesses(harnesses)
     if traced and endpoint and endpoint.system_prompt and f"/{path}" == CHAT_PATH:
         body = with_system_prompt(body, endpoint.system_prompt)
     upstream_request = client.build_request(
@@ -59,9 +133,10 @@ async def proxy(path: str, request: Request) -> Response:
         TraceContextTextMapPropagator().inject(
             upstream_request.headers, trace.set_span_in_context(span)
         )
-        source = request.headers.get(config.PROXY_SOURCE_HEADER)
         record = RequestTrace(span, body, source)
         trace_id = {config.TRACE_ID_HEADER: record.trace_id}
+        if routed:
+            record_decision(tracer(experiment_id), span, *routed)
 
     # 3. An Endpoint with Harnesses or Documents answers through them.
     if traced and endpoint and (endpoint.harnesses or endpoint.documents_version):
@@ -75,14 +150,26 @@ async def proxy(path: str, request: Request) -> Response:
         )
 
     # 4. The rest straight to vLLM and back.
-    if record is None:
-        return streamed(await client.send(upstream_request, stream=True))
     try:
         answer = await client.send(upstream_request, stream=True)
     except httpx.HTTPError as error:
-        record.finish(502, f"vLLM did not answer: {error}")
+        if record:
+            record.finish(502, f"vLLM did not answer: {error}")
         return JSONResponse({"detail": "The Endpoint did not answer"}, 502, headers=trace_id)
     return streamed(answer, record, trace_id)
+
+
+def record_decision(tracer: trace.Tracer, root: trace.Span, decision: Decision, chosen) -> None:
+    """The Router's decision as a span inside the request's trace."""
+    span = tracer.start_span(config.ROUTER_DECISION_SPAN, trace.set_span_in_context(root))
+    span.set_attributes(
+        {
+            config.MLFLOW_SPAN_TYPE: json.dumps("CHAIN"),
+            config.MLFLOW_SPAN_INPUTS: json.dumps({"candidates": decision.candidates}),
+            config.MLFLOW_SPAN_OUTPUTS: json.dumps(decision_outputs(decision, chosen)),
+        }
+    )
+    span.end()
 
 
 def with_system_prompt(body: bytes, system_prompt: str) -> bytes:

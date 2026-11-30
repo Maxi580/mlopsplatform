@@ -482,7 +482,13 @@ STEP_TOKEN_CLAIM = "pipeline_step"
 MAX_FAILED_LOGINS = 5
 FAILED_LOGIN_WINDOW = timedelta(minutes=15)
 # Logging out clears an expired session cookie too.
-PUBLIC_PATHS = {api_paths.HEALTH, api_paths.LOGIN, api_paths.LOGOUT, api_paths.VERIFY_ENDPOINT_KEY}
+PUBLIC_PATHS = {
+    api_paths.HEALTH,
+    api_paths.LOGIN,
+    api_paths.LOGOUT,
+    api_paths.VERIFY_ENDPOINT_KEY,
+    api_paths.VERIFY_ROUTER_KEY,
+}
 DEFAULT_HF_REVISION = "main"
 # Shorter Secret values would match ordinary request strings.
 MIN_SECRET_LENGTH = 8
@@ -641,6 +647,39 @@ JUDGE_SYSTEM_PROMPT = (
     " and helpful; 3 is partly right or partly helpful; 1 is wrong, harmful or off-topic. Judge"
     " the answer and its tool calls, not the reasoning's style."
 )
+# The Router: one platform URL, opened by its own Router Key, that forwards each chat to the best
+# fitting running Endpoint; Traefik strips `/router` before the Endpoint Proxy. Clients name the
+# model `auto`.
+ROUTER_URL = "https://{domain}/router/v1"
+AUTO_MODEL = "auto"
+# The Decision Model the API hosts, run like the Judge under a name users can't take; it has no
+# route and is never a candidate. By default this Base Model.
+DECISION_MODEL_ENDPOINT_NAME = "decision-model"
+DECISION_MODEL_DEFAULT = "hf:Qwen/Qwen3-4B-Instruct-2507"
+# The Endpoints the API runs itself; users can't start, stop, change or route to them.
+PLATFORM_ENDPOINT_NAMES = (JUDGE_ENDPOINT_NAME, DECISION_MODEL_ENDPOINT_NAME)
+# Fixed, so editing the prompt can't remove the answer's format; the editable part follows it.
+DECISION_PROMPT_FIXED = (
+    "You route a user's request to the language models that can answer it well. Each candidate"
+    " lists its name, size, tags and notes written by its users. Consider what kind of task the"
+    " request is, its domain and language, whether it needs tool calls or long reasoning, and"
+    " whether the task changed in the last message. Answer with JSON"
+    ' `{"fitting": [names, best fit first], "reason": "<one sentence>"}`. List a model only if its'
+    " tags or notes show it was trained or meant for this kind of request; list none if no model"
+    " clearly fits."
+)
+DECISION_PROMPT_DEFAULT = "Prefer a specialist over a generalist when its notes cover the request."
+# The Endpoint Proxy reads the candidates from the API at most this often, waits this long for the
+# Decision Model, shows it the conversation's last tokens up to the budget, and lets it answer in
+# so many tokens.
+ROUTER_CANDIDATES_CACHE = timedelta(seconds=5)
+DECISION_TIMEOUT = timedelta(seconds=3)
+DECISION_CONVERSATION_TOKENS = 2000
+DECISION_MAX_TOKENS = 256
+# A routed answer names the candidates, the fitting ones, the choice and the reason in this header,
+# and in this span of the chosen Endpoint's Request Trace.
+ROUTER_DECISION_HEADER = "x-mlp-router-decision"
+ROUTER_DECISION_SPAN = "router_decision"
 # Traefik's IngressRoute resource: its API group, version and plural.
 INGRESS_ROUTE_RESOURCE = {"group": "traefik.io", "version": "v1alpha1", "plural": "ingressroutes"}
 VLLM_PORT = 8000
@@ -826,9 +865,12 @@ PROXY_HARNESSES_HEADER = "X-Mlp-Harnesses"
 # Sent in it while MLflow is unreachable: the proxy then serves the request untraced, as serving
 # matters more than its traces; never left out, or the client's own header would pass.
 PROXY_UNTRACED = "none"
-# A client sends `chat` in it to tag its traces `source=chat` instead of `api`.
+# The Router Key check sends this as the upstream; the Endpoint Proxy then picks the Endpoint.
+PROXY_ROUTED = "router"
+# A client sends `chat` in it to tag its traces `source=chat` instead of `api`; the Router tags
+# its own `router`.
 PROXY_SOURCE_HEADER = "X-Mlp-Source"
-REQUEST_SOURCES = ("api", "chat")
+REQUEST_SOURCES = ("api", "chat", "router")
 # Every proxied response names its Request Trace, which Feedback refers to.
 TRACE_ID_HEADER = "x-mlp-trace-id"
 # Only these are traced; any other path passes through untraced.
@@ -1055,6 +1097,14 @@ SMOKE_TEST_NGRAM = {"method": "ngram", "prompt_lookup_min": 2, "prompt_lookup_ma
 # also serves the Base Model judged on every answer and checks one gets a Judge Score. Then it
 # switches judging back as it was.
 SMOKE_TEST_JUDGE_CASE = "judge"
+# Switches the Router on with the default hosted Decision Model, serves the Base Model twice with
+# these Endpoint Profiles (name suffix -> Profile) and routes one chat to them; the choice is
+# ignored, the decision span in the answer's trace isn't. Then it switches the Router back.
+SMOKE_TEST_ROUTER_CASE = "serve-router"
+SMOKE_TEST_ROUTER_ENDPOINTS = {
+    "router-sql": {"tags": ["sql"], "notes": [{"label": "Strengths", "text": "Writes SQL."}]},
+    "router-german": {"tags": ["german"], "notes": [{"label": "Language", "text": "German."}]},
+}
 # Each starts an Endpoint, passes once vLLM is ready, and stops it: serving the Base Model, the
 # uploaded tiny full-weight model, the Adapter of the first finetune case that keeps one, the
 # merged QLoRA model, the Base Model quantized with each scheme, and the Base Model with n-gram
@@ -1189,6 +1239,7 @@ SMOKE_TEST_SERVING_CASES = (
     *(f"serve-{case}" for case in SMOKE_TEST_SPECULATE_CASES),
     *SMOKE_TEST_PROXY_CASES,
     SMOKE_TEST_JUDGE_CASE,
+    SMOKE_TEST_ROUTER_CASE,
 )
 # Each serving case's Endpoint answers one real chat request, which its stats must then count.
 SMOKE_TEST_CHAT_REQUEST = {"messages": [{"role": "user", "content": "Say hi."}], "max_tokens": 8}
@@ -1566,7 +1617,7 @@ DOCUMENT_PAGE_LINE = "--- page {page} ---"
 # about this many characters per token. Beyond, an Endpoint with a tool parser gets the file tools,
 # with the first Documents listed; any other the best BM25 passages of about this many characters.
 DOCUMENT_PROMPT_SHARE = 0.5
-DOCUMENT_CHARACTERS_PER_TOKEN = 4
+CHARACTERS_PER_TOKEN = 4
 DOCUMENT_TOOLS = ("list_documents", "grep_documents", "read_document")
 DOCUMENTS_LISTED = 100
 DOCUMENT_GREP_MAX_MATCHES = 50

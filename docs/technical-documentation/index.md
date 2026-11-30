@@ -30,6 +30,7 @@ The picture has two lanes, read top to bottom: on the left a model is **built**,
 
 5. **Serve.** The user starts an **Endpoint**: a vLLM server with an OpenAI-compatible URL and its own key, running until stopped.
 6. **Chat.** Any OpenAI client calls the Endpoint through the **Endpoint Proxy**, which checks the key, runs the Endpoint's [Harnesses](harnesses.md), gives its model its [Documents](harnesses.md#documents) and records every request.
+7. **Or let the Router pick.** A client calls the one **Router** URL with model `auto`. A small **Decision Model** reads the chat and every running Endpoint's Profile (tags and notes users write), and the Endpoint Proxy sends the chat to the largest Endpoint that fits.
 
 ## Components
 
@@ -38,10 +39,10 @@ The picture has two lanes, read top to bottom: on the left a model is **built**,
 | Users | **CLI · Web UI** | Thin clients. Build a Pipeline Request, watch Pipelines, manage Storage and Endpoints. |
 | Gate | **Traefik** | The only way in: HTTPS and one login, also for the Kubeflow and MLflow UIs. |
 | Control | **API** | Validates, compiles to Kubeflow, tracks Pipelines, Datasets, Models and Endpoints. |
-| Control | **Endpoint Proxy** | Sits in front of every Endpoint: key check, Harnesses, tool loop, Request Traces. |
+| Control | **Endpoint Proxy** | Sits in front of every Endpoint: key check, Harnesses, tool loop, Request Traces. Also the Router: picks the Endpoint for a chat. |
 | Run | **Kubeflow Pipelines** | Runs one container per Stage on the GPU. |
 | Run | **Sandbox** | The only place untrusted Python runs (RL rewards, model-written code). No internet. |
-| Run | **Endpoints** | vLLM servers, one per model. |
+| Run | **Endpoints** | vLLM servers, one per model. The platform runs two of its own: the Judge and the Router's Decision Model. |
 | Run | **Runner** | Runs users' Harness code isolated (gVisor), with internet, over MCP. |
 | Store | **Postgres · MLflow · SeaweedFS** | API records · metrics, registry and traces · model and dataset files (object store). |
 | Store | **Model Cache** | Hugging Face models and benchmarks, downloaded once onto the GPU node's disk so every step loads them locally. |

@@ -17,6 +17,9 @@ const endpoint = (name: string, status = "running", judge = false): Endpoint => 
   spec: { model: "hf:Qwen/Qwen3-0.6B@abc" },
   stats: null,
   judge,
+  decision_model: false,
+  profile: { tags: [], notes: [] },
+  derived: { parameter_count: null, tools: false, max_model_len: null },
   judging: { judged: false, every: 10, max_per_hour: 60 },
 });
 const ENDPOINTS = [
@@ -239,4 +242,43 @@ test("an answer a Harness blocked shows why as the answer's error", async () => 
     await within(chat).findByText("Harness guard blocked the answer: rude"),
   ).toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("");
+});
+
+test("the Router is a choice while it is on, and each answer says which Endpoint answered", async () => {
+  const user = userEvent.setup();
+  const calls = fakeEndpoint([]);
+  const answering = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    if (url === "/router") {
+      const router = { enabled: true, url: "https://platform.test/router/v1", key: "router-key" };
+      return new Response(JSON.stringify(router));
+    }
+    if (url === "/router/v1/chat/completions") {
+      const decision = JSON.stringify({ chosen: "other", reason: "It fits." });
+      const headers = { "x-mlp-trace-id": "tr-9", "x-mlp-router-decision": decision };
+      return new Response(`${chunk({ content: "Routed!" })}data: [DONE]\n\n`, { headers });
+    }
+    return answering(url, init);
+  });
+  renderApp("/chat");
+  await pick(user, "Router");
+
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Say hi.");
+  await user.click(screen.getByRole("button", { name: /Send/ }));
+
+  const chat = screen.getByRole("region", { name: "Chat" });
+  expect(await within(chat).findByText("Routed!")).toBeInTheDocument();
+  expect(within(chat).getByText(/answered by other/)).toBeInTheDocument();
+  const sent = calls.find((call) => call.url === "/router/v1/chat/completions")!;
+  expect((sent.init.headers as Record<string, string>).authorization).toBe("Bearer router-key");
+  expect(JSON.parse(sent.init.body as string).model).toBe("auto");
+
+  await user.click(screen.getByRole("button", { name: "Good answer" }));
+  await waitFor(() => {
+    const rated = calls.find((call) => call.url.endsWith("/feedback"))!;
+    expect((rated.init.headers as Record<string, string>).authorization).toBe(
+      "Bearer key-of-other",
+    );
+  });
 });

@@ -36,6 +36,7 @@ Everything is behind one address and one login:
 | `/pipeline/` | Kubeflow UI: Pipeline graphs and logs |
 | `/mlflow/` | MLflow UI: metrics, models, Request Traces |
 | `/serving/<id>/v1` | an Endpoint (opened by its Endpoint Key, not the login) |
+| `/router/v1` | the Router, while it is on (opened by the Router Key) |
 
 From your laptop, use an SSH tunnel and open `https://localhost:8443/`:
 

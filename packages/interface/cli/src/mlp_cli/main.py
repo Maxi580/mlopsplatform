@@ -2,7 +2,7 @@ from typing import Annotated
 
 import typer
 
-from mlp_cli import cache, datasets, endpoints, harnesses, models, pipelines
+from mlp_cli import cache, datasets, endpoints, harnesses, models, pipelines, router
 from mlp_cli.api import api_client, save_token
 from mlp_cli.smoke_test import smoke_test
 from mlp_core import api_paths
@@ -13,6 +13,7 @@ app.add_typer(models.app, name="models")
 app.add_typer(cache.app, name="cache")
 app.add_typer(endpoints.app, name="endpoints")
 app.add_typer(harnesses.app, name="harnesses")
+app.add_typer(router.app, name="router")
 for command in (
     pipelines.validate,
     pipelines.run,
