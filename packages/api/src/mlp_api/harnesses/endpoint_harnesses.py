@@ -5,13 +5,15 @@ from collections.abc import Callable
 from sqlalchemy import Engine, select
 
 from mlp_api.harnesses.table import harness
+from mlp_core import config
 from mlp_core.endpoint_spec import HarnessOptions
 
 
 def refuse_unrunnable_harnesses(
     engine: Engine, options: HarnessOptions, tool_parser: Callable[[], str | None]
 ) -> None:
-    """ValueError if a Harness is missing, offers tools the model can't call, or a tool twice."""
+    """ValueError if a Harness is missing, offers tools the model can't call, a tool twice or
+    under a file tool's name."""
     # 1. Every Harness exists.
     rows = selected_harnesses(engine, options.harnesses)
     missing = [name for name in options.harnesses if name not in rows]
@@ -30,19 +32,25 @@ def refuse_unrunnable_harnesses(
             "this model; set Tool parser in the serving options"
         )
 
-    # 3. The model calls a tool by its name alone.
+    # 3. The model calls a tool by its name alone, and the proxy's file tools have theirs.
     offered_by = {}
     for name, tools in offering.items():
         for tool in tools:
+            if tool in config.DOCUMENT_TOOLS:
+                raise ValueError(
+                    f"Harness {name} offers a tool {tool}, but {tool} is the name of a file tool "
+                    "for Documents; rename it"
+                )
             if tool in offered_by:
                 raise ValueError(f"Harness {offered_by[tool]} and {name} both offer a tool {tool}")
             offered_by[tool] = name
 
 
-def proxy_harnesses_header(engine: Engine, endpoint_name: str, spec: dict) -> str:
-    """What the Endpoint Proxy runs around the Endpoint's model, as base64 JSON."""
+def proxy_harnesses_header(engine: Engine, row) -> str:
+    """What the Endpoint Proxy runs around the Endpoint's model, and which version of its
+    Documents it gives it, as base64 JSON."""
     options = HarnessOptions.model_validate(
-        {key: spec[key] for key in HarnessOptions.model_fields if key in spec}
+        {key: row.spec[key] for key in HarnessOptions.model_fields if key in row.spec}
     )
     rows = selected_harnesses(engine, options.harnesses)
     harnesses = [
@@ -59,10 +67,12 @@ def proxy_harnesses_header(engine: Engine, endpoint_name: str, spec: dict) -> st
         if name in rows
     ]
     payload = {
-        "endpoint": endpoint_name,
+        "endpoint": row.name,
         "system_prompt": options.system_prompt,
         "harnesses": harnesses,
         "limits": options.harness_limits.model_dump(),
+        "tool_parser": row.tool_parser,
+        "documents_version": row.documents_version,
     }
     return base64.b64encode(json.dumps(payload).encode()).decode()
 

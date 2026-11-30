@@ -30,5 +30,9 @@ endpoint = Table(
     Column("judge_max_per_hour", Integer, nullable=False, default=config.JUDGE_MAX_PER_HOUR),
     Column("judging_since", DateTime(timezone=True)),
     Column("judge_count", Integer, nullable=False, default=0),
+    # The parser vLLM reads tool calls with, resolved at start; None serves without tool calling.
+    Column("tool_parser", String),
+    # New on every change to its Documents, so the Endpoint Proxy reads them again; None for none.
+    Column("documents_version", String),
 )
 not_stopped = endpoint.c.status != "stopped"

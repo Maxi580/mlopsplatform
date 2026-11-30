@@ -16,6 +16,7 @@ from pydantic_ai import (
     ModelResponse,
     PartDeltaEvent,
     PartStartEvent,
+    RetryPromptPart,
     RunContext,
     SystemPromptPart,
     TextPart,
@@ -28,6 +29,7 @@ from pydantic_ai import (
     UsageLimits,
     UserPromptPart,
 )
+from pydantic_ai.capabilities import ProcessHistory
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.toolsets import ExternalToolset, FunctionToolset
@@ -72,6 +74,7 @@ async def chat_answer(
     trace_headers: dict,
     send_text: Callable[[str], Awaitable[None]],
     send_step: Send,
+    document_tools: list[Tool],
 ) -> dict:
     """The chat completion once the model answered: its text, or tool calls only the client runs."""
     # 1. The model on the Endpoint's vLLM, with the request's settings.
@@ -85,6 +88,8 @@ async def chat_answer(
         total_tokens_limit=limits["tokens"],
     )
     loop = ToolLoop(model, settings, usage_limits, calls.usage, endpoint, calls, send_step)
+    # The file tools over its Documents sit next to the Harness tools, for Subagents too.
+    loop.harness_tools += document_tools
 
     # 2. The client's tools next to the Harness tools; calling one ends the loop.
     client_tools = [
@@ -149,6 +154,11 @@ class ToolLoop:
         for harness in endpoint.harnesses:
             if any(f"{harness.name}.{f}" not in calls.tools for f in harness.functions_of("tool")):
                 calls.skip(harness.name, "its tools aren't in the Runner")
+        self.contexts = [
+            (harness.name, function)
+            for harness in endpoint.harnesses
+            for function in harness.functions_of("context")
+        ]
 
     def harness_tool(self, harness: str, function: str) -> Tool:
         """The function as the model sees it: its own name, description and parameters."""
@@ -172,7 +182,14 @@ class ToolLoop:
         send_text: Callable[[str], Awaitable[None]] | None,
     ) -> tuple[str | DeferredToolRequests, str]:
         """The run's output and all the text its model wrote; steps and text go out as they come."""
-        agent = Agent(self.model, output_type=[str, DeferredToolRequests], deps_type=int)
+        # Every `context` runs before each model call, on the messages the model is about to get.
+        capabilities = [ProcessHistory(self.context_messages)] if self.contexts else None
+        agent = Agent(
+            self.model,
+            output_type=[str, DeferredToolRequests],
+            deps_type=int,
+            capabilities=capabilities,
+        )
         toolsets = [FunctionToolset(self.harness_tools), ExternalToolset(client_tools)]
         text, after_tools, output = "", False, None
         async with agent.run_stream_events(
@@ -204,6 +221,25 @@ class ToolLoop:
                     if send_text:
                         await send_text(written)
         return output, text
+
+    async def context_messages(self, messages: list[ModelMessage]) -> list[ModelMessage]:
+        """The messages as every `context` returned them, in order; a failed one is skipped."""
+        processed, chat_messages = messages, openai_messages(messages)
+        for harness, function in self.contexts:
+            answer = await self.calls.call(
+                harness, function, "context", {"messages": chat_messages}
+            )
+            try:
+                if "error" in answer:
+                    raise ValueError(answer["error"])
+                found = history(answer["result"])
+                if not found or not isinstance(found[-1], ModelRequest):
+                    raise ValueError("its messages don't end with a user or tool message")
+            except (ValueError, KeyError, TypeError, AttributeError) as error:
+                self.calls.skip(harness, f"{function} failed: {error}")
+                continue
+            processed, chat_messages = found, answer["result"]
+        return processed
 
     async def subagent_answer(self, context: RunContext[int], harness: str, arguments: dict) -> str:
         """The Subagent's final answer: a fresh conversation with the role's prompt and the task."""
@@ -320,6 +356,57 @@ def history(messages: list[dict]) -> list[ModelMessage]:
     if parts:
         found.append(ModelRequest(parts=parts))
     return found
+
+
+def openai_messages(messages: list[ModelMessage]) -> list[dict]:
+    """PydanticAI's message history as OpenAI chat messages, the other way than `history`."""
+    found = []
+    for message in messages:
+        if isinstance(message, ModelResponse):
+            text = "".join(part.content for part in message.parts if isinstance(part, TextPart))
+            calls = [
+                {
+                    "id": part.tool_call_id,
+                    "type": "function",
+                    "function": {"name": part.tool_name, "arguments": part.args_as_json_str()},
+                }
+                for part in message.parts
+                if isinstance(part, ToolCallPart)
+            ]
+            found.append(
+                {"role": "assistant", "content": text, **({"tool_calls": calls} if calls else {})}
+            )
+            continue
+        for part in message.parts:
+            if isinstance(part, SystemPromptPart):
+                found.append({"role": "system", "content": part.content})
+            elif isinstance(part, UserPromptPart):
+                found.append({"role": "user", "content": openai_content(part.content)})
+            elif isinstance(part, ToolReturnPart):
+                content = part.model_response_str()
+                found.append(
+                    {"role": "tool", "tool_call_id": part.tool_call_id, "content": content}
+                )
+            elif isinstance(part, RetryPromptPart) and part.tool_name:
+                content = part.model_response()
+                found.append(
+                    {"role": "tool", "tool_call_id": part.tool_call_id, "content": content}
+                )
+            elif isinstance(part, RetryPromptPart):
+                found.append({"role": "user", "content": part.model_response()})
+    return found
+
+
+def openai_content(content):
+    """A user message's text, or its parts with each image as a URL."""
+    if isinstance(content, str):
+        return content
+    return [
+        {"type": "image_url", "image_url": {"url": part.url}}
+        if isinstance(part, ImageUrl)
+        else {"type": "text", "text": part}
+        for part in content
+    ]
 
 
 def text_of(content) -> str:

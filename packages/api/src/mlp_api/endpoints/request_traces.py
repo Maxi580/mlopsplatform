@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from typing import Literal
 
@@ -171,8 +172,10 @@ def assessment(info: dict, name: str) -> dict | None:
 
 
 def request_content(trace: dict) -> dict:
-    """The request's messages and tools, and its answer's reasoning, text, tool calls and error."""
+    """The request's messages and tools, its answer's reasoning, text, tool calls and error, and
+    the steps of its tool loop."""
     root = span_attributes(trace, config.REQUEST_TRACE_ROOT_SPAN) or {}
+    steps = root.get(config.REQUEST_TRACE_STEPS) or []
     request = root.get(config.MLFLOW_SPAN_INPUTS) or {}
     response = root.get(config.MLFLOW_SPAN_OUTPUTS) or {}
     choice = (response.get("choices") or [{}])[0] if isinstance(response, dict) else {}
@@ -184,4 +187,5 @@ def request_content(trace: dict) -> dict:
         "answer": message.get("content", choice.get("text")),
         "tool_calls": message.get("tool_calls"),
         "error": root.get("error"),
+        "steps": json.loads(steps) if isinstance(steps, str) else steps,
     }

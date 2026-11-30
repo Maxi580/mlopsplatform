@@ -186,4 +186,21 @@ def test_the_empty_template_loads(runner):  # noqa: F811
         return await load(routes, "template", built_in("template"))
 
     roles = [function["role"] for function in runner(scenario).json()["functions"]]
-    assert roles == ["prepare", "tool", "check"]
+    assert roles == ["prepare", "context", "tool", "check"]
+
+
+def test_the_context_trimmer_shortens_tool_results_older_than_the_newest_three(runner):  # noqa: F811
+    long = "x" * 600
+    results = [{"role": "tool", "tool_call_id": str(i), "content": f"{i}{long}"} for i in range(5)]
+    messages = [{"role": "user", "content": long}, *results]
+
+    async def scenario(routes, mcp):
+        await load(routes, "context-trimmer", built_in("context_trimmer"))
+        return await call(mcp, "context-trimmer.shorten_old_tool_results", {"messages": messages})
+
+    trimmed = runner(scenario)["result"]
+
+    assert trimmed[0] == messages[0]
+    shortened = [f"{i}{long}"[:500] + "…(shortened)" for i in (0, 1)]
+    assert [message["content"] for message in trimmed[1:3]] == shortened
+    assert trimmed[3:] == messages[3:]

@@ -92,7 +92,12 @@ export const HARNESS_CHECK_MODES = {
   whole: "whole: the whole answer at once; it can retry",
   stream: "stream: windows of the answer as it streams; no retries",
 };
-export const HARNESS_ROLES = { prepare: "prepare", tool: "tools", check: "check" };
+export const HARNESS_ROLES = {
+  prepare: "prepare",
+  context: "context",
+  tool: "tools",
+  check: "check",
+};
 export const HARNESS_LIMITS = {
   model_calls: "Model calls",
   tool_calls: "Tool calls",

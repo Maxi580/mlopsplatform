@@ -262,14 +262,18 @@ class Cluster:
         response.raise_for_status()
         return response.json()
 
-    def send_chat_request(self, name: str, request: dict, experiment_id: str) -> str:
+    def send_chat_request(
+        self, name: str, request: dict, experiment_id: str, harnesses: str | None = None
+    ) -> str:
         """The trace ID of a chat request the Endpoint answered through the Endpoint Proxy."""
-        # Routed as the Endpoint Key check would route it.
+        # Routed as the Endpoint Key check would route it, with what runs around the model.
         environment = self.endpoint_environment
         headers = {
             config.PROXY_UPSTREAM_HEADER: endpoint_service_url(name, environment.namespace),
             config.PROXY_EXPERIMENT_HEADER: experiment_id,
         }
+        if harnesses:
+            headers[config.PROXY_HARNESSES_HEADER] = harnesses
         response = httpx.post(
             f"{environment.proxy_url}/v1/chat/completions",
             json={"model": name, **request},

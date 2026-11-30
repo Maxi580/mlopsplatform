@@ -39,6 +39,9 @@ class HarnessCalls:
         self.exit_stack = AsyncExitStack()
 
     async def __aenter__(self) -> "HarnessCalls":
+        # Documents alone need no Runner.
+        if not self.endpoint.harnesses:
+            return self
         try:
             async with asyncio.timeout(config.RUNNER_CONNECT_TIMEOUT.total_seconds()):
                 self.client = await self.exit_stack.enter_async_context(Client(runner()))

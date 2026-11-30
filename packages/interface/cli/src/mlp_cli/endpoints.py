@@ -1,9 +1,12 @@
+from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 
 import typer
 import yaml
 
 from mlp_cli.api import api_client, exit_on_error
+from mlp_cli.pipelines import format_bytes
 from mlp_core import api_paths, config
 
 app = typer.Typer()
@@ -17,7 +20,7 @@ SystemPromptOption = Annotated[str | None, typer.Option(help="Put before every c
 @app.callback(invoke_without_command=True)
 def endpoints(context: typer.Context) -> None:
     """List Endpoints with model, status and URL; start, stop, restart, delete them, set their
-    Harnesses or show keys."""
+    Harnesses and Documents or show keys."""
     if context.invoked_subcommand:
         return
     # 1. Every Endpoint, stopped ones included, from the API.
@@ -160,3 +163,58 @@ def refresh_key(name: str) -> None:
         path = api_paths.REFRESH_ENDPOINT_KEY.format(name=name)
         refreshed = exit_on_error(client.post(path)).json()
     typer.echo(f"New Endpoint Key of {name}: {refreshed['key']}")
+
+
+@app.command()
+def documents(
+    name: str,
+    add: Annotated[
+        list[Path] | None, typer.Option(help="A text file or PDF to upload; the same name replaces")
+    ] = None,
+    delete: Annotated[list[str] | None, typer.Option(help="A Document to delete")] = None,
+    download: Annotated[
+        list[str] | None, typer.Option(help="A Document whose text to save as <name>.txt")
+    ] = None,
+) -> None:
+    """List the Endpoint's Documents, the files its model gets on every request; delete, upload
+    or download some first. Changes apply from its next request."""
+    listed = api_paths.ENDPOINT_DOCUMENTS.format(name=name)
+    with api_client() as client:
+        # 1. The deletes, then the uploads, with what each upload warns about.
+        for document in delete or []:
+            path = api_paths.ENDPOINT_DOCUMENT.format(name=name, document=quote(document))
+            exit_on_error(client.delete(path))
+            typer.echo(f"Deleted {document}")
+        if add:
+            files = [("files", (file.name, file.read_bytes())) for file in add]
+            for uploaded in exit_on_error(client.post(listed, files=files, timeout=None)).json():
+                warnings = "; ".join(uploaded["warnings"])
+                typer.echo(f"Uploaded {uploaded['name']}" + (f": {warnings}" if warnings else ""))
+
+        # 2. The downloads, each into the current directory.
+        for document in download or []:
+            path = api_paths.ENDPOINT_DOCUMENT.format(name=name, document=quote(document))
+            text = exit_on_error(client.get(path)).text
+            Path(f"{document}.txt").write_text(text, encoding="utf-8")
+            typer.echo(f"Saved {document}.txt")
+
+        # 3. Every Document, in aligned columns.
+        found = exit_on_error(client.get(listed)).json()
+    if not found:
+        typer.echo(f"Endpoint {name} has no Documents yet; add some with --add")
+        return
+    header = ("Document", "Type", "Pages", "Size", "Characters", "Uploaded")
+    rows = [
+        (
+            d["name"],
+            d["type"],
+            str(d["pages"] or "-"),
+            format_bytes(d["size"]),
+            str(d["characters"]),
+            d["uploaded_at"],
+        )
+        for d in found
+    ]
+    widths = [max(len(row[column]) for row in [header, *rows]) for column in range(len(header))]
+    for row in [header, *rows]:
+        typer.echo("  ".join(value.ljust(width) for value, width in zip(row, widths, strict=True)))

@@ -24,6 +24,18 @@ export type Endpoint = {
   stats: EndpointStatsSummary | null;
 };
 
+// A text file or PDF attached to an Endpoint; only its text is kept.
+export type EndpointDocument = {
+  name: string;
+  type: "text" | "pdf";
+  // Of the uploaded file.
+  size: number;
+  pages: number | null;
+  characters: number;
+  uploaded_by: string;
+  uploaded_at: string;
+};
+
 export type Judging = { judged: boolean; every: number; max_per_hour: number };
 
 // What the Endpoint Proxy runs around an Endpoint's model; changeable while it runs.

@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import Engine, delete, insert, select, update
 
+from mlp_api.documents.registry import delete_endpoint_documents
 from mlp_api.endpoints.endpoint_model import EndpointModel, add_drafter, find_endpoint_model
 from mlp_api.endpoints.history_retention import delete_endpoint_history
 from mlp_api.endpoints.keys import new_endpoint_key
@@ -206,6 +207,10 @@ def create_endpoint_objects(
         None if judge else traces_experiment_id(state, name),
         routed=not judge,
     )
+    # The Endpoint Proxy offers tools only where vLLM reads tool calls.
+    with state.engine.begin() as connection:
+        statement = update(endpoint).where(endpoint.c.name == name, not_stopped)
+        connection.execute(statement.values(tool_parser=tool_parser(spec, model)))
     try:
         cluster.create_endpoint(manifests)
     except Exception as error:
@@ -241,13 +246,16 @@ def stop_endpoint(engine: Engine, cluster: Cluster, name: str) -> None:
 
 
 def delete_endpoint(state, name: str) -> None:
-    """Deletes the name's stopped Endpoints and history; LookupError if none, ValueError if runs."""
+    """Deletes the name's stopped Endpoints, Documents and history; LookupError if none,
+    ValueError if it runs."""
     engine = state.engine
     # The history goes under the lock, so an Endpoint started meanwhile keeps a fresh experiment.
     with endpoints_lock:
         with engine.begin() as connection:
             named = endpoint.c.name == name
             deleted = connection.execute(delete(endpoint).where(named, ~not_stopped)).rowcount
+            if deleted:
+                delete_endpoint_documents(connection, name)
         if deleted:
             delete_endpoint_history(state, name, datetime.now(UTC))
             return

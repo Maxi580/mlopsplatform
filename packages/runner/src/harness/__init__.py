@@ -7,6 +7,13 @@ def prepare(function):
     return function
 
 
+def context(function):
+    """Marks `(messages: list[dict]) -> list[dict]`, run on the chat messages before every model
+    call of the tool loop; the model sees what it returns."""
+    function.harness_role = "context"
+    return function
+
+
 def tool(function):
     """Marks a typed function the model may call; its docstring describes it and every parameter."""
     function.harness_role = "tool"

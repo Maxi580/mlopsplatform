@@ -15,6 +15,7 @@ import {
   PERCENT_STATS,
 } from "../config";
 import CopyValue from "./CopyValue";
+import DocumentsSection from "./DocumentsSection";
 import {
   type Endpoint,
   type EndpointHistory,
@@ -216,6 +217,7 @@ export default function EndpointStatsPage() {
           </section>
         </>
       )}
+      <DocumentsSection name={name} />
 
       <section className="storage-section">
         <h2>Live values</h2>

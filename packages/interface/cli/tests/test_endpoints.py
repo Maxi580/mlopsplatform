@@ -205,3 +205,63 @@ def test_refresh_key_prints_the_new_key(logged_in, fake_api):
     assert result.exit_code == 0, result.output
     assert fake_api.received == [(path, b"")]
     assert "new-key" in result.output
+
+
+DOCUMENT = {
+    "name": "hours.pdf",
+    "type": "pdf",
+    "size": 2048,
+    "pages": 3,
+    "characters": 1200,
+    "uploaded_by": "shared",
+    "uploaded_at": "2026-11-30T08:30:00+00:00",
+}
+
+
+def test_documents_lists_an_endpoints_documents(logged_in, fake_api):
+    fake_api.answers[api_paths.ENDPOINT_DOCUMENTS.format(name="chat")] = (200, [DOCUMENT])
+
+    result = mlp_endpoints("documents", "chat")
+
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines()[1].split() == [
+        "hours.pdf",
+        "pdf",
+        "3",
+        "2.0",
+        "KB",
+        "1200",
+        "2026-11-30T08:30:00+00:00",
+    ]
+
+
+def test_documents_deletes_uploads_and_downloads_then_lists(
+    logged_in, fake_api, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "scan.pdf").write_bytes(b"%PDF-1.4 scan")
+    documents = api_paths.ENDPOINT_DOCUMENTS.format(name="chat")
+    one = api_paths.ENDPOINT_DOCUMENT.format(name="chat", document="old.md")
+    fake_api.answers[documents] = (200, [DOCUMENT])
+    fake_api.answers[one] = (204, b"")
+    fake_api.answers[api_paths.ENDPOINT_DOCUMENT.format(name="chat", document="hours.pdf")] = (
+        200,
+        b"--- page 1 ---\nOpen at 9",
+    )
+    # The upload's answer, which the listing after it gets too.
+    fake_api.answers[documents] = (
+        201,
+        [{**DOCUMENT, "name": "scan.pdf", "warnings": ["page 2 has no text; scanned?"]}],
+    )
+
+    result = mlp_endpoints(
+        "documents", "chat", "--delete", "old.md", "--add", "scan.pdf", "--download", "hours.pdf"
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Deleted old.md" in result.output
+    assert "Uploaded scan.pdf: page 2 has no text; scanned?" in result.output
+    assert (tmp_path / "hours.pdf.txt").read_text() == "--- page 1 ---\nOpen at 9"
+    posted = [body for path, body in fake_api.received if path == documents and body]
+    assert b'filename="scan.pdf"' in posted[0] and b"%PDF-1.4 scan" in posted[0]
+    assert (one, f"Bearer {TOKEN}") in fake_api.received

@@ -63,8 +63,8 @@ async def proxy(path: str, request: Request) -> Response:
         record = RequestTrace(span, body, source)
         trace_id = {config.TRACE_ID_HEADER: record.trace_id}
 
-    # 3. An Endpoint with Harnesses answers through them.
-    if traced and endpoint and endpoint.harnesses:
+    # 3. An Endpoint with Harnesses or Documents answers through them.
+    if traced and endpoint and (endpoint.harnesses or endpoint.documents_version):
         try:
             harnessed = json.loads(body)
         except ValueError:

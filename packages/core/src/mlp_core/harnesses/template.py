@@ -1,10 +1,16 @@
-from harness import Block, Retry, check, prepare, tool
+from harness import Block, Retry, check, context, prepare, tool
 
 
 @prepare
 def prepare_request(request: dict) -> dict:
     """Runs before the model and returns the chat or completion request it should get."""
     return request
+
+
+@context
+def shape_context(messages: list[dict]) -> list[dict]:
+    """Runs before every model call of the tool loop and returns the messages the model sees."""
+    return messages
 
 
 @tool

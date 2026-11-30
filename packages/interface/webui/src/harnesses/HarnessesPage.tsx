@@ -30,8 +30,9 @@ export default function HarnessesPage() {
           <h1>Harnesses</h1>
           <p className="muted">
             Python files an Endpoint runs around its model: <code>@prepare</code> rewrites each
-            request, <code>@tool</code>s are what the model may call, and <code>@check</code>s pass,
-            retry or block the answer. Pick them per Endpoint on the Serving tab.
+            request, <code>@context</code> shapes the messages before every model call,{" "}
+            <code>@tool</code>s are what the model may call, and <code>@check</code>s pass, retry or
+            block the answer. Pick them per Endpoint on the Serving tab.
           </p>
         </div>
         <div className="header-actions">

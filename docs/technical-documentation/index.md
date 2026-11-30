@@ -11,7 +11,7 @@ Users describe *what* they want in one request. The platform checks it, runs it 
 | **[Deployment →](deployment.md)** | Install the platform on a GPU machine with one command, and open it. |
 | **[CLI →](cli.md)** | Every `mlp` command: train, manage Datasets and models, serve. |
 | **[Web UI →](web-ui.md)** | Finetune a model in the browser, step by step, then chat with it. |
-| **[Harnesses →](harnesses.md)** | Wrap a served model with your own Python: tools, input changes, answer checks. |
+| **[Harnesses →](harnesses.md)** | Wrap a served model with your own Python: tools, input changes, answer checks; and give it Documents. |
 
 ## Architecture
 
@@ -29,7 +29,7 @@ The picture has two lanes, read top to bottom: on the left a model is **built**,
 **Use a model**
 
 5. **Serve.** The user starts an **Endpoint**: a vLLM server with an OpenAI-compatible URL and its own key, running until stopped.
-6. **Chat.** Any OpenAI client calls the Endpoint through the **Endpoint Proxy**, which checks the key, runs the Endpoint's [Harnesses](harnesses.md) and records every request.
+6. **Chat.** Any OpenAI client calls the Endpoint through the **Endpoint Proxy**, which checks the key, runs the Endpoint's [Harnesses](harnesses.md), gives its model its [Documents](harnesses.md#documents) and records every request.
 
 ## Components
 

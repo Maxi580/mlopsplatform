@@ -13,9 +13,13 @@ from mlp_runner.harness_processes import HarnessCodeError, HarnessProcesses
 
 # Harness name -> its processes; the API loads every Harness here, again after a restart.
 harnesses: dict[str, HarnessProcesses] = {}
-# What the Endpoint Proxy sends a `prepare` or `check` function, by its role.
+# What the Endpoint Proxy sends a `prepare`, `context` or `check` function, by its role.
 ROLE_INPUT_SCHEMAS = {
     "prepare": {"type": "object", "properties": {"request": {"type": "object"}}},
+    "context": {
+        "type": "object",
+        "properties": {"messages": {"type": "array", "items": {"type": "object"}}},
+    },
     "check": {"type": "object", "properties": {"text": {"type": "string"}}},
 }
 

@@ -37,7 +37,7 @@ def main() -> None:
             if callable(value) and getattr(value, "harness_role", None)
         }
         if not functions:
-            raise ValueError("The file has no @prepare, @tool or @check function")
+            raise ValueError("The file has no @prepare, @context, @tool or @check function")
         reply({"functions": [described(name, function) for name, function in functions.items()]})
     except Exception as error:
         reply({"error": python_error(error)})
@@ -50,7 +50,7 @@ def main() -> None:
             try:
                 function = functions[request["function"]]
                 arguments = request["arguments"]
-                # A tool takes the model's arguments by name, `prepare` and `check` their one value.
+                # A tool takes the model's arguments by name, the other roles their one value.
                 if function.harness_role == "tool":
                     value = function(**arguments)
                 else:
@@ -100,6 +100,8 @@ def function_result(function, value):
         value = asyncio.run(value)
     if function.harness_role == "prepare" and not isinstance(value, dict):
         raise TypeError(f"@prepare returned {type(value).__name__}, not the request dict")
+    if function.harness_role == "context" and not isinstance(value, list):
+        raise TypeError(f"@context returned {type(value).__name__}, not the list of messages")
     if function.harness_role != "check":
         return value
     if isinstance(value, harness.Retry):

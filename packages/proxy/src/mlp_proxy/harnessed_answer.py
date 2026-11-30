@@ -10,6 +10,7 @@ from pydantic_ai import ModelHTTPError
 
 from mlp_core import config
 from mlp_proxy.checks import Blocked, Rejected, StreamChecks, checked_whole
+from mlp_proxy.documents import with_documents
 from mlp_proxy.endpoint_harnesses import EndpointHarnesses
 from mlp_proxy.harness_calls import HarnessCalls
 from mlp_proxy.request_trace import RequestTrace
@@ -74,13 +75,24 @@ async def harnessed_response(
 async def answer_parts(path, request, endpoint, upstream, record, trace_headers, send) -> None:
     """Sends each warning, step and checked text as it comes, then the answer or an error."""
     trace_id = record.trace_id if record else None
+    # The steps go into the trace too, capped, as the answer alone doesn't show how it was found.
+    steps = []
+
+    def send_part(part: tuple) -> None:
+        if part[0] == "step":
+            step = part[1]
+            if "content" in step:
+                step = {**step, "content": step["content"][: config.HARNESS_OUTPUT_LIMIT]}
+            steps.append(step)
+        send(part)
+
     async with HarnessCalls(
         endpoint, trace_id, lambda warning: send(("warning", warning))
     ) as calls:
         status, body = 200, None
         try:
             body = await checked_answer(
-                path, request, endpoint, calls, upstream, trace_headers, send
+                path, request, endpoint, calls, upstream, trace_headers, send_part
             )
         except Blocked as blocked:
             calls.worsen("blocked")
@@ -100,16 +112,19 @@ async def answer_parts(path, request, endpoint, upstream, record, trace_headers,
             status, body = 502, {"error": {"message": "The Endpoint did not answer"}}
         if record:
             record.add(json.dumps(body).encode())
-            record.finish(status, tags={config.HARNESS_STATUS_TAG: calls.status})
+            tags = {config.HARNESS_STATUS_TAG: calls.status}
+            record.finish(status, tags=tags, steps=steps)
         send(("answer", body) if status == 200 else ("error", status, body))
 
 
 async def checked_answer(path, request, endpoint, calls, upstream, trace_headers, send) -> dict:
     """The model's answer as every check passed it; its text goes out through the stream checks."""
     whole, retries = endpoint.checks("whole"), {}
+    request, document_tools = await with_documents(path == CHAT_PATH, request, endpoint, upstream)
+    reserved = {tool.name for tool in document_tools}
     while True:
         # 1. Every `prepare`, seeing the tools the model may call.
-        prepared = await prepared_request(request, endpoint, calls, retries)
+        prepared = await prepared_request(request, endpoint, calls, retries, reserved)
 
         # 2. The answer; without `whole` checks its text goes out while the model writes it.
         windows = StreamChecks(endpoint.checks("stream"), calls, lambda text: send(("text", text)))
@@ -123,6 +138,7 @@ async def checked_answer(path, request, endpoint, calls, upstream, trace_headers
                 trace_headers,
                 send_text,
                 lambda found: send(("step", found)),
+                document_tools,
             )
         else:
             answer = await completion(prepared, upstream, trace_headers)
@@ -148,8 +164,9 @@ async def checked_answer(path, request, endpoint, calls, upstream, trace_headers
         return with_text(answer, windows.text, path)
 
 
-async def prepared_request(request, endpoint, calls, retries) -> dict:
-    """The request as every `prepare` returned it, in order; a failed one is skipped."""
+async def prepared_request(request, endpoint, calls, retries, reserved: set[str]) -> dict:
+    """The request as every `prepare` returned it, in order; a failed one is skipped.
+    ClientToolClash for a client tool under a Harness tool's or a file tool's name."""
     # The Harness tools are in `tools` while `prepare` runs; the tool loop adds them itself.
     harness_tools = [
         {"type": "function", "function": tool_definition(tool)}
@@ -158,7 +175,8 @@ async def prepared_request(request, endpoint, calls, retries) -> dict:
         if (tool := calls.tools.get(f"{harness.name}.{function}"))
     ]
     names = {tool["function"]["name"] for tool in harness_tools}
-    clashing = names & {tool["function"]["name"] for tool in request.get("tools") or []}
+    offered = {tool["function"]["name"] for tool in request.get("tools") or []}
+    clashing = (names | reserved) & offered
     if clashing:
         raise ClientToolClash(f"The client's tool {', '.join(clashing)} has a Harness tool's name")
     if harness_tools and "messages" in request:

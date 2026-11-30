@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -292,3 +293,15 @@ def test_another_endpoints_request_is_not_found(logged_in_api, chat, model_regis
 
     assert request_trace(logged_in_api, name="other").status_code == 404
     assert request_trace(logged_in_api, trace_id="tr-nope").status_code == 404
+
+
+def test_a_request_shows_the_steps_of_its_tool_loop(logged_in_api, chat, model_registry, now):
+    log_trace(model_registry, "tr-1", now, 0.5)
+    step = {"type": "tool_call", "depth": 0, "id": "c1", "name": "grep_documents"}
+    [trace] = model_registry.traces[EXPERIMENT]
+    root = trace["spans"][0]["attributes"]
+    root.append({"key": "mlp.steps", "value": {"string_value": json.dumps([step])}})
+
+    found = request_trace(logged_in_api).json()
+
+    assert found["steps"] == [step]

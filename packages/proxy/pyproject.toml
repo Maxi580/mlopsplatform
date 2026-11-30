@@ -12,6 +12,7 @@ dependencies = [
     "mcp>=2.3",
     "pydantic-ai-slim[openai]",
     "openai<3",
+    "rank-bm25>=0.2.2",
 ]
 
 [tool.uv.sources]

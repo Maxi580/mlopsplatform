@@ -63,7 +63,7 @@ The Judge's 1–5 rating of one answer, with its reason, stored on its Request T
 _Avoid_: Grade, eval score
 
 **Endpoint Proxy**:
-The one stateless service every Endpoint route goes through to the Endpoint's vLLM, after the Endpoint Key check; it runs the Endpoint's Harnesses around the model, with their tool loop and Subagents, and records each chat and completion request in its Request Trace.
+The one stateless service every Endpoint route goes through to the Endpoint's vLLM, after the Endpoint Key check; it runs the Endpoint's Harnesses around the model, with their tool loop and Subagents, gives the model the Endpoint's Documents, and records each chat and completion request in its Request Trace.
 _Avoid_: Gateway, router
 
 **Request Trace**:
@@ -71,8 +71,12 @@ The Endpoint Proxy's record of one chat or completion request, kept in MLflow: i
 _Avoid_: Log, span (when meaning the whole record)
 
 **Harness**:
-A user's Python file whose `@prepare`, `@tool` and `@check` functions an Endpoint runs around its model, in the order the Endpoint lists them. Stored by the API, editable while Endpoints use it; the built-in ones are seeded once on install. Not the evaluation harness of a Benchmark.
+A user's Python file whose `@prepare`, `@context`, `@tool` and `@check` functions an Endpoint runs around its model, in the order the Endpoint lists them. Stored by the API, editable while Endpoints use it; the built-in ones are seeded once on install. Not the evaluation harness of a Benchmark.
 _Avoid_: Guardrail, middleware, plugin, agent
+
+**Document**:
+A text file or PDF attached to one Endpoint and given to its model on every request: in its system prompt while they fit, else through file tools or the best passages. Only its text is kept. Not a Harness; the Endpoint Proxy handles Documents itself.
+_Avoid_: Knowledge base, attachment, RAG source
 
 **Runner**:
 The isolated service that runs Harness code, with internet, and serves it to the Endpoint Proxy over MCP.

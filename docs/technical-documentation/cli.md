@@ -89,6 +89,8 @@ A Dataset is one JSONL file, versioned on every upload (`chat@1`, `chat@2`, …)
 | `mlp endpoints restart chat` | Starts it again, same URL and key. |
 | `mlp endpoints delete chat` | Removes a stopped Endpoint. |
 | `mlp endpoints harnesses chat python json-enforcer` | Changes its [Harnesses](harnesses.md) while it runs. |
+| `mlp endpoints documents chat` | Lists its [Documents](harnesses.md#documents). |
+| `mlp endpoints documents chat --add handbook.pdf --delete old.md` | Uploads and deletes Documents; `--download faq.md` saves one's text. |
 
 Call an Endpoint with any OpenAI client:
 

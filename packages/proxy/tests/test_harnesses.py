@@ -3,17 +3,13 @@ import base64
 import json
 import time
 
-import httpx
 import httpx2
-import mcp_types as types
 import pytest
-from fastapi.testclient import TestClient
-from mcp.server import Server
 
 from mlp_core import config
-from mlp_proxy import harness_calls, harnessed_answer, server, tool_loop
+from mlp_proxy import harness_calls, harnessed_answer
 
-from .test_proxy import ANSWER, CHAT, ROUTED, sse
+from .test_proxy import ANSWER, CHAT, ROUTED
 
 LIMITS = dict(config.HARNESS_LIMITS)
 
@@ -29,127 +25,18 @@ def harness(name, functions, check_mode="whole", max_retries=2, window_size=10) 
     }
 
 
-def routed(*harnesses, system_prompt="", limits=None) -> dict:
+def routed(
+    *harnesses, system_prompt="", limits=None, tool_parser="hermes", documents_version=None
+) -> dict:
     payload = {
         "endpoint": "chat",
         "system_prompt": system_prompt,
         "harnesses": list(harnesses),
         "limits": {**LIMITS, **(limits or {})},
+        "tool_parser": tool_parser,
+        "documents_version": documents_version,
     }
     return {**ROUTED, "X-Mlp-Harnesses": base64.b64encode(json.dumps(payload).encode()).decode()}
-
-
-class FakeRunner:
-    """The Runner as an MCP server: `functions` maps `<harness>.<function>` to what it does."""
-
-    def __init__(self):
-        self.functions = {}
-        self.schemas = {}
-        self.calls = []
-        self.server = Server("runner", on_list_tools=self.list_tools, on_call_tool=self.call_tool)
-
-    def add(self, name, function, parameters=None):
-        self.functions[name] = function
-        self.schemas[name] = parameters or {"type": "object", "properties": {}}
-
-    async def list_tools(self, context, params):
-        tools = [
-            types.Tool(name=name, description=f"Does {name}.", input_schema=schema)
-            for name, schema in self.schemas.items()
-        ]
-        return types.ListToolsResult(tools=tools)
-
-    async def call_tool(self, context, params):
-        self.calls.append((params.name, params.arguments))
-        answer = self.functions[params.name](**params.arguments)
-        if asyncio.iscoroutine(answer):
-            answer = await answer
-        answer = {"output": "", "duration_ms": 1, **answer}
-        text = types.TextContent(type="text", text=json.dumps(answer))
-        return types.CallToolResult(content=[text], structured_content=answer)
-
-
-class FakeModel:
-    """The Endpoint's vLLM in the tool loop: answers each chat from `replies`, streamed."""
-
-    def __init__(self):
-        self.replies = []
-        self.requests = []
-
-    def answer(self, request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content)
-        self.requests.append(body)
-        reply = self.replies.pop(0)
-        if isinstance(reply, int):
-            error = {"error": {"message": "max_tokens is too large", "code": reply}}
-            return httpx.Response(reply, json=error)
-        calls = [
-            {
-                "index": index,
-                "id": f"call-{len(self.requests)}-{index}",
-                "type": "function",
-                "function": {"name": name, "arguments": json.dumps(arguments)},
-            }
-            for index, (name, arguments) in enumerate(reply.get("tool_calls", []))
-        ]
-        delta = {"role": "assistant", "content": reply.get("content", "")}
-        if calls:
-            delta["tool_calls"] = calls
-        chunk = {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "chat"}
-        chunks = [
-            {**chunk, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]},
-            {**chunk, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
-            {**chunk, "choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 5}},
-        ]
-        return httpx.Response(
-            200, content=sse(*chunks), headers={"content-type": "text/event-stream"}
-        )
-
-
-@pytest.fixture
-def runner(monkeypatch):
-    fake = FakeRunner()
-    monkeypatch.setattr(harness_calls, "runner", lambda: fake.server)
-    return fake
-
-
-@pytest.fixture
-def model(monkeypatch):
-    fake = FakeModel()
-    client = httpx.AsyncClient(transport=httpx.MockTransport(fake.answer))
-    monkeypatch.setattr(tool_loop, "model_client", client)
-    return fake
-
-
-@pytest.fixture
-def rows(monkeypatch):
-    """The harness call rows the proxy posts to the API, once posted."""
-    posted = []
-
-    async def post(found):
-        posted.extend(found)
-
-    monkeypatch.setattr(harness_calls, "post_harness_calls", post)
-    return posted
-
-
-@pytest.fixture
-def proxy(spans):
-    with TestClient(server.app) as client:
-        yield client
-
-
-@pytest.fixture
-def spans(monkeypatch):
-    from opentelemetry.sdk.trace import TracerProvider
-    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-
-    exporter = InMemorySpanExporter()
-    provider = TracerProvider()
-    provider.add_span_processor(SimpleSpanProcessor(exporter))
-    monkeypatch.setattr(server, "tracer", lambda found: provider.get_tracer("test"))
-    return exporter
 
 
 def finished(spans) -> dict:
@@ -586,3 +473,87 @@ def test_a_retry_counts_against_the_same_limits(proxy, runner, model):
 
     assert response.status_code == 422
     assert response.json()["error"]["limit"] == "model_calls"
+
+
+def test_contexts_run_in_order_before_every_model_call_and_the_model_sees_their_messages(
+    proxy, runner, model, rows
+):
+    runner.add("tools.weather", lambda city: {"result": "sunny " * 100}, WEATHER)
+    runner.add(
+        "first.note",
+        lambda messages: {"result": [{"role": "system", "content": "one"}, *messages]},
+    )
+    runner.add(
+        "second.shorten",
+        lambda messages: {
+            "result": [
+                {**message, "content": message["content"][:5]}
+                if message["role"] == "tool"
+                else message
+                for message in messages
+            ]
+        },
+    )
+    model.replies = [{"tool_calls": [("weather", {"city": "Rome"})]}, {"content": "Sunny."}]
+    first = harness("first", {"note": "context"})
+    second = harness("second", {"shorten": "context"})
+
+    response = chat(proxy, routed(tools_harness("weather"), first, second))
+
+    assert response.json()["choices"][0]["message"]["content"] == "Sunny."
+    assert [request["messages"][0] for request in model.requests] == [
+        {"role": "system", "content": "one"}
+    ] * 2
+    assert model.requests[1]["messages"][-1] == {
+        "role": "tool",
+        "tool_call_id": "call-1-0",
+        "content": "sunny",
+    }
+    assert [name for name, _ in runner.calls] == [
+        "first.note",
+        "second.shorten",
+        "tools.weather",
+        "first.note",
+        "second.shorten",
+    ]
+    assert [row["role"] for row in wait_for(rows, 5)].count("context") == 4
+
+
+def test_contexts_run_in_subagents_too(proxy, runner, model):
+    runner.add(
+        "subagents.spawn_subagent",
+        lambda task, role: {"result": {"system_prompt": "You research.", "task": task}},
+        SUBAGENT,
+    )
+    runner.add(
+        "tidy.note",
+        lambda messages: {"result": [*messages[:-1], {"role": "user", "content": "Tidy."}]},
+    )
+    model.replies = [
+        {"tool_calls": [("spawn_subagent", {"task": "Find X.", "role": "researcher"})]},
+        {"content": "X is 4."},
+        {"content": "X is 4."},
+    ]
+    subagents = harness("subagents", {"spawn_subagent": "tool"})
+
+    chat(proxy, routed(subagents, harness("tidy", {"note": "context"})))
+
+    assert model.requests[1]["messages"] == [
+        {"role": "system", "content": "You research."},
+        {"role": "user", "content": "Tidy."},
+    ]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [{"error": "timed out after 2 s"}, {"result": [{"role": "assistant", "content": "x"}]}],
+)
+def test_a_failing_context_is_skipped_with_a_warning(proxy, runner, model, answer):
+    runner.add("broken.trim", lambda messages: answer)
+    model.replies = [{"content": "hi"}]
+
+    response = chat(proxy, routed(harness("broken", {"trim": "context"})))
+
+    assert response.json()["choices"][0]["message"]["content"] == "hi"
+    assert model.requests[0]["messages"] == CHAT["messages"]
+    assert response.headers["x-mlp-harness-warning"].startswith("broken: trim failed: ")

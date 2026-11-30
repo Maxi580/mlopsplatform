@@ -1649,6 +1649,11 @@ td:has(> .judging-form) {
   color: var(--info);
 }
 
+.role-context {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
 .role-tool {
   background: var(--accent-soft);
   color: var(--accent);
@@ -1859,4 +1864,14 @@ td:has(> .judging-form) {
 
 .chat-message pre.chat-step {
   font: 12px / 1.5 var(--mono);
+}
+
+/* Hidden but still reachable, e.g. a file input behind its button. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

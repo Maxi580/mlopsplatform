@@ -363,3 +363,64 @@ test("an Endpoint's page shows the tools it offers, how to call it, and changes 
   expect(sent.system_prompt).toBe("Be brief.");
   expect(sent.harness_limits.model_calls).toBe(150);
 });
+
+const documents = [
+  {
+    name: "faq.md",
+    type: "text",
+    size: 2048,
+    pages: null,
+    characters: 2000,
+    uploaded_by: "shared",
+    uploaded_at: "2026-11-30T08:30:00Z",
+  },
+  {
+    name: "hours.pdf",
+    type: "pdf",
+    size: 4096,
+    pages: 3,
+    characters: 900,
+    uploaded_by: "shared",
+    uploaded_at: "2026-11-30T09:00:00Z",
+  },
+];
+
+test("the Documents section lists, uploads, downloads and deletes an Endpoint's files", async () => {
+  const user = userEvent.setup();
+  const calls = fakeApi({
+    ...routes,
+    "GET /endpoints/chat/documents": [200, documents],
+    "POST /endpoints/chat/documents": [
+      201,
+      [{ ...documents[1], name: "scan.pdf", warnings: ["page 2 has no text; scanned?"] }],
+    ],
+    "DELETE /endpoints/chat/documents/faq.md": [204, null],
+  });
+  renderApp("/serving/chat");
+
+  const section = (await screen.findByRole("heading", { name: /^Documents/ })).closest(
+    "section",
+  ) as HTMLElement;
+  const pdf = (await within(section).findByText("hours.pdf")).closest("tr") as HTMLElement;
+  expect(within(pdf).getByText("text from PDF")).toBeInTheDocument();
+  expect(within(pdf).getByText("4.0 KB")).toBeInTheDocument();
+  expect(within(pdf).getByRole("link", { name: /Download/ })).toHaveAttribute(
+    "href",
+    "/endpoints/chat/documents/hours.pdf",
+  );
+
+  const files = [new File(["%PDF"], "scan.pdf"), new File(["# Hi"], "hi.md")];
+  await user.upload(within(section).getByLabelText("Upload files"), files);
+  expect(
+    await within(section).findByText(/scan\.pdf: page 2 has no text; scanned\?/),
+  ).toBeInTheDocument();
+  const sent = calls.find((call) => call.route === "POST /endpoints/chat/documents")?.body;
+  expect((sent as FormData).getAll("files").map((file) => (file as File).name)).toEqual([
+    "scan.pdf",
+    "hi.md",
+  ]);
+
+  const faq = within(section).getByText("faq.md").closest("tr") as HTMLElement;
+  await user.click(within(faq).getByRole("button", { name: /Delete/ }));
+  expect(calls.some((call) => call.route === "DELETE /endpoints/chat/documents/faq.md")).toBe(true);
+});

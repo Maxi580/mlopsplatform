@@ -1,3 +1,4 @@
+import base64
 import json
 from datetime import timedelta
 
@@ -36,7 +37,14 @@ SPECULATE_CASES = [
     "speculate-dspark",
     "speculate-peagle",
 ]
-HARNESS_CASES = ["serve-harness-check", "serve-harness-tools", "serve-harness-subagent"]
+PROXY_CASES = [
+    "serve-harness-check",
+    "serve-harness-tools",
+    "serve-harness-subagent",
+    "serve-harness-context",
+    "serve-documents",
+    "serve-documents-tools",
+]
 SERVING_CASES = [
     "serve-base-model",
     "serve-full-weights",
@@ -45,7 +53,7 @@ SERVING_CASES = [
     *(f"serve-{case}" for case in QUANTIZE_CASES),
     "serve-ngram",
     *(f"serve-{case}" for case in SPECULATE_CASES),
-    *HARNESS_CASES,
+    *PROXY_CASES,
     "judge",
 ]
 # Every Phase algorithm with every method of the `hf` backend, and those `unsloth` trains; online
@@ -760,7 +768,7 @@ def test_the_complete_smoke_test_serves_the_base_model_and_the_uploaded_full_wei
         f"{name}-serve-base-model": f"hf:{QWEN}@{COMMIT}",
         f"{name}-serve-full-weights": f"model:{name}-uploaded@1",
         f"{name}-serve-ngram": f"hf:{QWEN}@{COMMIT}",
-        **{f"{name}-{case}": f"hf:{QWEN}@{COMMIT}" for case in HARNESS_CASES},
+        **{f"{name}-{case}": f"hf:{QWEN}@{COMMIT}" for case in PROXY_CASES},
     }
 
 
@@ -773,11 +781,11 @@ def test_a_custom_smoke_test_can_serve_without_finetuning(logged_in_api, qwen_on
         "fetch",
         *SERVING_CASES[:2],
         "serve-ngram",
-        *HARNESS_CASES,
+        *PROXY_CASES,
         "judge",
     ]
     assert list(running_endpoints(logged_in_api)) == [
-        *(f"{name}-{case}" for case in reversed(HARNESS_CASES)),
+        *(f"{name}-{case}" for case in reversed(PROXY_CASES)),
         f"{name}-serve-ngram",
         f"{name}-serve-full-weights",
         f"{name}-serve-base-model",
@@ -827,7 +835,7 @@ def test_a_serving_case_passes_once_its_endpoint_answered_a_chat_request_and_the
     cluster.metrics[f"{name}-serve-base-model"] = SERVED
     cluster.endpoint_states[f"{name}-serve-full-weights"] = "failed"
     cluster.endpoint_states[f"{name}-serve-ngram"] = "failed"
-    for case in HARNESS_CASES:
+    for case in PROXY_CASES:
         cluster.endpoint_states[f"{name}-{case}"] = "failed"
 
     reconcile(logged_in_api)
@@ -1112,16 +1120,18 @@ def test_on_two_gpus_the_judge_case_also_gets_an_endpoints_answer_scored(
     assert judged not in cluster.endpoints
 
 
-def answer_through_harnesses(api, cluster, monkeypatch, name: str) -> None:
-    """Makes each Harness case's chat answer as it passes: JSON, and calls of its Harnesses."""
+def answer_through_harnesses(api, cluster, monkeypatch, name: str, trimmed: int = 1) -> None:
+    """Makes each Harness and Document case's chat answer as it passes: JSON, calls of its
+    Harnesses, the fact its Documents hold, and a file tool's step."""
     endpoint = f"{name}-serve-harness-check"
     message = {"role": "assistant", "content": '{"answer": "******"}'}
     cluster.answers[endpoint] = {"choices": [{"index": 0, "message": message}]}
     cluster.trace_tags[endpoint] = {"harness_status": "ok"}
+    answer_from_documents(cluster, name)
     record = cluster.send_chat_request
 
-    def with_calls(found, request, experiment_id):
-        trace_id = record(found, request, experiment_id)
+    def with_calls(found, request, experiment_id, harnesses=None):
+        trace_id = record(found, request, experiment_id, harnesses)
         rows = [
             {
                 "time": "2026-11-23T10:00:00+00:00",
@@ -1132,10 +1142,17 @@ def answer_through_harnesses(api, cluster, monkeypatch, name: str) -> None:
                 "function": function,
                 "status": "ok",
                 "duration_ms": 5,
+                "output": output,
             }
-            for harness, role, function in [
-                ("python", "tool", "run_python"),
-                ("subagents", "subagent", "spawn_subagent"),
+            for harness, role, function, output in [
+                ("python", "tool", "run_python", ""),
+                ("subagents", "subagent", "spawn_subagent", ""),
+                (
+                    "trimmer",
+                    "context",
+                    "shorten_old_tool_results",
+                    f"shortened {trimmed} tool results\n",
+                ),
             ]
         ]
         headers = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
@@ -1214,6 +1231,64 @@ def test_the_harness_subagent_case_fails_without_a_subagent_call(
     reconcile(logged_in_api)
 
     assert smoke_test(logged_in_api)["cases"]["serve-harness-subagent"] == "failed"
+
+
+def answer_from_documents(cluster, name: str, fact: str = "PELICAN", tool="grep_documents"):
+    message = {"role": "assistant", "content": f"The code word is {fact}."}
+    cluster.answers[f"{name}-serve-documents"] = {"choices": [{"index": 0, "message": message}]}
+    step = {"type": "tool_call", "depth": 0, "id": "call-1", "name": tool, "arguments": "{}"}
+    cluster.trace_steps[f"{name}-serve-documents-tools"] = [step]
+
+
+@pytest.mark.parametrize(("fact", "result"), [("PELICAN", "passed"), ("PENGUIN", "failed")])
+def test_the_documents_case_passes_once_the_answer_names_the_fact_its_pdf_holds(
+    logged_in_api, qwen_on_the_hub, cluster, runner, fact, result
+):
+    endpoint = harness_case_endpoint(logged_in_api, cluster, "serve-documents")
+    answer_from_documents(cluster, endpoint.removesuffix("-serve-documents"), fact)
+    documents = logged_in_api.get(api_paths.ENDPOINT_DOCUMENTS.format(name=endpoint)).json()
+
+    reconcile(logged_in_api)
+
+    assert smoke_test(logged_in_api)["cases"]["serve-documents"] == result
+    assert [(found["name"], found["type"]) for found in documents] == [("facts.pdf", "pdf")]
+    sent = json.loads(base64.b64decode(cluster.harness_headers[endpoint]))
+    assert sent["documents_version"]
+
+
+@pytest.mark.parametrize(("tool", "result"), [("grep_documents", "passed"), ("weather", "failed")])
+def test_the_documents_tools_case_passes_once_its_trace_shows_a_file_tool_step(
+    logged_in_api, qwen_on_the_hub, cluster, runner, tool, result
+):
+    endpoint = harness_case_endpoint(logged_in_api, cluster, "serve-documents-tools")
+    answer_from_documents(cluster, endpoint.removesuffix("-serve-documents-tools"), tool=tool)
+    planned = config.SMOKE_TEST_DOCUMENT_CASES["serve-documents-tools"]
+    started = logged_in_api.get(api_paths.ENDPOINTS).json()
+
+    reconcile(logged_in_api)
+
+    assert smoke_test(logged_in_api)["cases"]["serve-documents-tools"] == result
+    [spec] = [found["spec"] for found in started if found["name"] == endpoint]
+    assert spec["max_model_len"] == planned["serving"]["max_model_len"]
+
+
+@pytest.mark.parametrize(("trimmed", "result"), [(1, "passed"), (0, "failed")])
+def test_the_harness_context_case_passes_once_the_trimmer_shortened_a_tool_result(
+    logged_in_api, qwen_on_the_hub, cluster, runner, monkeypatch, trimmed, result
+):
+    monkeypatch.setattr(config, "SMOKE_TEST_TRACE_TIMEOUT", timedelta(0))
+    endpoint = harness_case_endpoint(logged_in_api, cluster, "serve-harness-context")
+    name = endpoint.removesuffix("-serve-harness-context")
+    answer_through_harnesses(logged_in_api, cluster, monkeypatch, name, trimmed)
+
+    reconcile(logged_in_api)
+
+    assert smoke_test(logged_in_api)["cases"]["serve-harness-context"] == result
+    # Its chat names the Harnesses, as the Endpoint Key check would for a client.
+    sent = json.loads(base64.b64decode(cluster.harness_headers[endpoint]))
+    assert [found["name"] for found in sent["harnesses"]] == [f"{name}-long", f"{name}-trimmer"]
+    trimmer = logged_in_api.get(api_paths.HARNESS.format(name=f"{name}-trimmer")).json()
+    assert "KEEP_WHOLE = 0" in trimmer["code"]
 
 
 def test_a_finished_smoke_test_deletes_its_test_harnesses(

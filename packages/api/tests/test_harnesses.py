@@ -101,7 +101,7 @@ def test_a_saved_harness_runs_in_the_runner_with_its_secrets_which_stay_write_on
     ("code", "error"),
     [
         ("import not_a_module", "ModuleNotFoundError"),
-        ("x = 1", "no @prepare, @tool or @check function"),
+        ("x = 1", "no @prepare, @context, @tool or @check function"),
         (WEATHER.replace("        city: The city.\n", ""), "documents no city"),
     ],
 )
@@ -211,6 +211,15 @@ def test_an_endpoint_with_harnesses_it_cannot_run_is_refused(
     assert error in response.json()["detail"]
 
 
+def test_a_harness_tool_named_like_a_file_tool_is_refused(logged_in_api, qwen_on_the_hub):
+    create(logged_in_api, name="files", code=WEATHER.replace("def weather", "def grep_documents"))
+
+    response = start(logged_in_api, harnesses=["files"])
+
+    assert response.status_code == 422
+    assert "grep_documents is the name of a file tool for Documents" in response.json()["detail"]
+
+
 def test_tools_need_a_tool_parser(logged_in_api, hugging_face):
     hugging_face.models[QWEN] = HubModel(commit=COMMIT, needs_remote_code=False, model_type="gpt2")
     create(logged_in_api)
@@ -261,6 +270,9 @@ def test_a_running_endpoints_harnesses_change_and_the_key_check_hands_them_to_th
             }
         ],
         "limits": {**config.HARNESS_LIMITS, "tool_calls": 10},
+        # Resolved at start, so the proxy knows the model can call tools.
+        "tool_parser": "hermes",
+        "documents_version": None,
     }
 
 

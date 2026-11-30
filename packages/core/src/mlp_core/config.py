@@ -815,6 +815,8 @@ REQUEST_TRACES_PROTOCOL = "http/protobuf"
 REQUEST_TRACES_EXPERIMENT_HEADER = "x-mlflow-experiment-id"
 REQUEST_TRACE_SPAN = "llm_request"
 REQUEST_TRACE_ROOT_SPAN = "endpoint_request"
+# The tool loop's steps, on the root span; a tool result's content capped as print output is.
+REQUEST_TRACE_STEPS = "mlp.steps"
 # The Endpoint Key check tells the Endpoint Proxy where a request goes and which experiment traces
 # it; Traefik overwrites whatever the client sent in them.
 PROXY_UPSTREAM_HEADER = "X-Mlp-Upstream"
@@ -1059,8 +1061,8 @@ SMOKE_TEST_JUDGE_CASE = "judge"
 # and with each Speculator type.
 # Harness case -> its test Harnesses (name suffix -> a built-in's file or code, and check mode)
 # and its chat request. `serve-harness-check` passes if the answer is JSON and its trace has
-# `harness_status=ok`, the others once a call row of the Harness in the role it names exists;
-# search and fetch, which need internet, have no case.
+# `harness_status=ok`, the others once a call row of the Harness in the role it names exists,
+# which printed what `printed` says; search and fetch, which need internet, have no case.
 SMOKE_TEST_MASK_HARNESS = """from harness import check
 
 
@@ -1068,6 +1070,18 @@ SMOKE_TEST_MASK_HARNESS = """from harness import check
 def mask(text):
     return text.replace("secret", "******")
 """
+SMOKE_TEST_LONG_RESULT_HARNESS = '''from harness import tool
+
+
+@tool
+def lookup_report(topic: str) -> str:
+    """Looks up the long report on a topic.
+
+    Args:
+        topic: What the report is about.
+    """
+    return f"The report on {topic}: " + "Nothing new happened today. " * 40
+'''
 SMOKE_TEST_HARNESS_CASES = {
     "serve-harness-check": {
         "harnesses": {
@@ -1101,7 +1115,70 @@ SMOKE_TEST_HARNESS_CASES = {
         },
         "ran": ("subagents", "subagent"),
     },
+    # The trimmer keeps no tool result whole here, so the model's second call sees the one result
+    # shortened, which the trimmer prints.
+    "serve-harness-context": {
+        "harnesses": {
+            "long": (SMOKE_TEST_LONG_RESULT_HARNESS, "whole"),
+            "trimmer": (
+                (Path(__file__).parent / "harnesses" / "context_trimmer.py")
+                .read_text(encoding="utf-8")
+                .replace("KEEP_WHOLE = 3", "KEEP_WHOLE = 0"),
+                "whole",
+            ),
+        },
+        "request": {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": "Look up the report on rain with the lookup_report tool, then "
+                    "sum it up in one sentence.",
+                }
+            ],
+            "max_tokens": 256,
+        },
+        "ran": ("trimmer", "context"),
+        "printed": "shortened 1 tool results",
+    },
 }
+# Document case -> its Endpoint's serving options, its Documents (a PDF as its pages' texts) and its
+# chat request. `serve-documents` passes if the answer names the fact only its PDF holds;
+# `serve-documents-tools`, whose Documents are over a small context's budget, once its trace shows
+# a step calling one of the file tools.
+SMOKE_TEST_DOCUMENT_CASES = {
+    "serve-documents": {
+        "documents": {"facts.pdf": ["About this platform", "The platform's code word is PELICAN."]},
+        "request": {
+            "messages": [
+                {"role": "user", "content": "What is the platform's code word? Name it only."}
+            ],
+            "max_tokens": 512,
+        },
+        "answer_contains": "PELICAN",
+    },
+    "serve-documents-tools": {
+        "serving": {"max_model_len": 4096},
+        "documents": {
+            "handbook.md": "\n".join(
+                "The vault code is 7391." if rule == 150 else f"Rule {rule}: Wipe desk {rule}."
+                for rule in range(1, 400)
+            )
+        },
+        "request": {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": "Find the vault code in the documents with the grep_documents "
+                    "tool, then tell me.",
+                }
+            ],
+            "max_tokens": 512,
+        },
+        "steps": ("grep_documents", "read_document"),
+    },
+}
+# Both chat through the Endpoint Proxy, the same way.
+SMOKE_TEST_PROXY_CASES = {**SMOKE_TEST_HARNESS_CASES, **SMOKE_TEST_DOCUMENT_CASES}
 SMOKE_TEST_SERVING_CASES = (
     "serve-base-model",
     "serve-full-weights",
@@ -1110,7 +1187,7 @@ SMOKE_TEST_SERVING_CASES = (
     *(f"serve-quantize-{scheme}" for scheme in QUANTIZATION_SCHEMES),
     SMOKE_TEST_NGRAM_CASE,
     *(f"serve-{case}" for case in SMOKE_TEST_SPECULATE_CASES),
-    *SMOKE_TEST_HARNESS_CASES,
+    *SMOKE_TEST_PROXY_CASES,
     SMOKE_TEST_JUDGE_CASE,
 )
 # Each serving case's Endpoint answers one real chat request, which its stats must then count.
@@ -1433,7 +1510,7 @@ PERFORMANCE_STATISTICS = ("mean", "median", "p99")
 # Harness names name Kubernetes Secrets and MCP tools `<harness>.<function>`, so they hold no dots.
 HARNESS_NAME_PATTERN = r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
 HARNESS_NAME_MAX_LENGTH = 50
-HARNESS_ROLES = ("prepare", "tool", "check")
+HARNESS_ROLES = ("prepare", "context", "tool", "check")
 HARNESS_CHECK_MODES = ("whole", "stream")
 # `whole` checks retry this often by default; `stream` checks get windows of about this many
 # characters, cut at whitespace.
@@ -1452,6 +1529,7 @@ BUILT_IN_HARNESSES = {
     "fetch-url": "Reads a public web page as Markdown.",
     "python": "Runs Python the model writes in the Sandbox.",
     "json-enforcer": "Makes the answer JSON matching a schema, and retries until it does.",
+    "context-trimmer": "Shortens old tool results, so a long tool loop keeps its context small.",
 }
 HARNESS_TEMPLATE = "template.py"
 HARNESS_GUIDE = "guide.md"
@@ -1476,5 +1554,26 @@ RUNNER_PLATFORM_URLS = ("SEARXNG_URL", "SANDBOX_URL")
 # How long the API and the Endpoint Proxy wait for the Runner to load a Harness or connect.
 RUNNER_LOAD_TIMEOUT = timedelta(seconds=30)
 RUNNER_CONNECT_TIMEOUT = timedelta(seconds=5)
+# Documents: text files and PDFs attached to an Endpoint, of which only the text is kept. Limits on
+# the uploaded files; a PDF's text is read in a process of its own with a time and memory cap, its
+# pages joined with page lines.
+DOCUMENT_MAX_BYTES = 50 * 2**20
+DOCUMENTS_MAX_BYTES_PER_ENDPOINT = 200 * 2**20
+DOCUMENT_PDF_TIMEOUT = timedelta(seconds=30)
+DOCUMENT_PDF_MEMORY_MB = 1024
+DOCUMENT_PAGE_LINE = "--- page {page} ---"
+# The Endpoint Proxy gives the model every Document while they fit in this share of its context, at
+# about this many characters per token. Beyond, an Endpoint with a tool parser gets the file tools,
+# with the first Documents listed; any other the best BM25 passages of about this many characters.
+DOCUMENT_PROMPT_SHARE = 0.5
+DOCUMENT_CHARACTERS_PER_TOKEN = 4
+DOCUMENT_TOOLS = ("list_documents", "grep_documents", "read_document")
+DOCUMENTS_LISTED = 100
+DOCUMENT_GREP_MAX_MATCHES = 50
+DOCUMENT_GREP_MAX_CONTEXT_LINES = 10
+DOCUMENT_READ_MAX_LINES = 2000
+DOCUMENT_READ_MAX_CHARACTERS = 20_000
+DOCUMENT_PASSAGE_CHARACTERS = 1000
+DOCUMENT_PASSAGES = 5
 # The Endpoint Proxy and the Runner reach the API's internal routes with this bearer token.
 INTERNAL_TOKEN_ENV = "INTERNAL_TOKEN"

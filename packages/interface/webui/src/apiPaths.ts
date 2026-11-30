@@ -49,6 +49,9 @@ export const endpointRequest = (name: string, traceId: string) =>
   `/endpoints/${name}/requests/${traceId}`;
 export const JUDGE = "/judge";
 export const endpointHarnesses = (name: string) => `${endpointByName(name)}/harnesses`;
+export const endpointDocuments = (name: string) => `${endpointByName(name)}/documents`;
+export const endpointDocument = (name: string, document: string) =>
+  `${endpointDocuments(name)}/${encodeURIComponent(document)}`;
 export const HARNESSES = "/harnesses";
 export const HARNESS_GUIDE = "/harnesses/guide";
 export const HARNESS_TEMPLATE = "/harnesses/template";

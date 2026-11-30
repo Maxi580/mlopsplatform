@@ -57,5 +57,9 @@ RESTORE_HARNESS = "/harnesses/{name}/restore"
 HARNESS_OVERVIEW = "/harnesses/{name}/overview"
 HARNESS_FAILED_CALLS = "/harnesses/{name}/failed-calls"
 ENDPOINT_HARNESSES = "/endpoints/{name}/harnesses"
+ENDPOINT_DOCUMENTS = "/endpoints/{name}/documents"
+ENDPOINT_DOCUMENT = "/endpoints/{name}/documents/{document}"
+# Every Document's text, which only the Endpoint Proxy reads, with the internal token.
+ENDPOINT_DOCUMENT_TEXTS = "/endpoints/{name}/document-texts"
 # Only the Endpoint Proxy posts here, with the internal token.
 HARNESS_CALLS = "/harness-calls"

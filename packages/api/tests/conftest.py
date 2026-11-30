@@ -1,4 +1,5 @@
 import io
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -393,7 +394,16 @@ def span(name: str, attributes: dict) -> dict:
 
 
 def record_request_trace(
-    model_registry, experiment_id, trace_id, arrived, e2e, request, response, tags=None, **sampling
+    model_registry,
+    experiment_id,
+    trace_id,
+    arrived,
+    e2e,
+    request,
+    response,
+    tags=None,
+    steps=None,
+    **sampling,
 ):
     """A Request Trace: the Endpoint Proxy's root span and vLLM's span inside it, as MLflow 3.16
     answers `traces/batchGet`; int64 values come as JSON strings."""
@@ -410,6 +420,8 @@ def record_request_trace(
         **sampling,
     }
     root = {"mlflow.spanInputs": request, "mlflow.spanOutputs": response, "http.status_code": 200}
+    if steps:
+        root["mlp.steps"] = json.dumps(steps)
     location = {"type": "MLFLOW_EXPERIMENT", "mlflow_experiment": {"experiment_id": experiment_id}}
     model_registry.traces.setdefault(experiment_id, []).append(
         {
@@ -475,6 +487,10 @@ class FakeCluster:
         # Endpoint name -> its vLLM's `/metrics` text; any other Endpoint is unreachable.
         self.metrics = {}
         self.chat_requests = []
+        # Endpoint name -> the Harnesses header its latest chat request carried, and the steps
+        # of its tool loop the Endpoint Proxy traces.
+        self.harness_headers = {}
+        self.trace_steps = {}
         # Each request sent to an Endpoint's Service directly, and what an Endpoint answers it.
         self.asked = []
         self.answers = {}
@@ -559,15 +575,24 @@ class FakeCluster:
         return self.answers.get(name, CHAT_ANSWER)
 
     # Through the Endpoint Proxy, which with vLLM records the request's trace in full.
-    def send_chat_request(self, name, request, experiment_id):
+    def send_chat_request(self, name, request, experiment_id, harnesses=None):
         if name not in self.metrics:
             raise ConnectionError(f"endpoint-{name} timed out")
         self.chat_requests.append((name, request, experiment_id))
+        self.harness_headers[name] = harnesses
         trace_id = f"tr-{name}-{len(self.chat_requests)}"
         sent = {"model": name, **request}
         answer, tags = self.answers.get(name, CHAT_ANSWER), self.trace_tags.get(name)
         record_request_trace(
-            self.model_registry, experiment_id, trace_id, datetime.now(UTC), 0.5, sent, answer, tags
+            self.model_registry,
+            experiment_id,
+            trace_id,
+            datetime.now(UTC),
+            0.5,
+            sent,
+            answer,
+            tags,
+            self.trace_steps.get(name),
         )
         return trace_id
 
@@ -602,7 +627,7 @@ class FakeRunner:
                 if callable(value) and getattr(value, "harness_role", None)
             ]
             if not functions:
-                raise ValueError("The file has no @prepare, @tool or @check function")
+                raise ValueError("The file has no @prepare, @context, @tool or @check function")
         except Exception as error:
             raise HarnessCodeError(harness_process.python_error(error)) from None
         self.harnesses[name] = {"code": code, "secrets": secrets, "version": version}

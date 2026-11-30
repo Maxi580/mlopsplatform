@@ -19,23 +19,35 @@ class Harness:
 
 @dataclass(frozen=True)
 class EndpointHarnesses:
-    """What the Endpoint Key check said the Endpoint runs around its model."""
+    """What the Endpoint Key check said the Endpoint runs around its model, and which version of
+    its Documents it gives it."""
 
     endpoint: str
     system_prompt: str
     harnesses: list[Harness]
     limits: dict[str, int]
+    # None serves without tool calling; and None for an Endpoint without Documents.
+    tool_parser: str | None = None
+    documents_version: str | None = None
 
     def checks(self, mode: str) -> list[Harness]:
         return [h for h in self.harnesses if h.check_mode == mode and h.functions_of("check")]
 
 
 def endpoint_harnesses(header: str | None) -> EndpointHarnesses | None:
-    """The header's Harnesses and system prompt; None for an Endpoint that has neither."""
+    """The header's Harnesses, system prompt and Documents; None for an Endpoint without any."""
     if not header:
         return None
     found = json.loads(base64.b64decode(header))
     harnesses = [Harness(**harness) for harness in found["harnesses"]]
-    if not harnesses and not found["system_prompt"]:
+    documents_version = found.get("documents_version")
+    if not harnesses and not found["system_prompt"] and not documents_version:
         return None
-    return EndpointHarnesses(found["endpoint"], found["system_prompt"], harnesses, found["limits"])
+    return EndpointHarnesses(
+        found["endpoint"],
+        found["system_prompt"],
+        harnesses,
+        found["limits"],
+        found.get("tool_parser"),
+        documents_version,
+    )

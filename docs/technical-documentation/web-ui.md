@@ -9,7 +9,7 @@ The Web UI does everything the [CLI](cli.md) does, in the browser. Open `https:/
 | **Pipelines** | Watch every Pipeline live, cancel or resume it, open its Kubeflow run and MLflow Run. |
 | **New Pipeline** | Build and start a Pipeline with a form. |
 | **Storage** | Upload and download Datasets and models, see disk usage. |
-| **Serving** | Start, stop and restart Endpoints; see their live stats. |
+| **Serving** | Start, stop and restart Endpoints; see their live stats; give one its Harnesses and [Documents](harnesses.md#documents). |
 | **Harnesses** | Write and edit [Harnesses](harnesses.md). |
 | **Chat** | Chat with any running Endpoint and rate its answers. |
 

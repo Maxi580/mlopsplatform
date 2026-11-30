@@ -203,10 +203,8 @@ def verify_endpoint_key(request: Request, response: Response) -> dict:
     namespace = state.cluster.endpoint_environment.namespace
     response.headers[config.PROXY_UPSTREAM_HEADER] = endpoint_service_url(name, namespace)
     response.headers[config.PROXY_EXPERIMENT_HEADER] = experiment_id
-    spec = find_endpoint(state.engine, name).spec
-    response.headers[config.PROXY_HARNESSES_HEADER] = proxy_harnesses_header(
-        state.engine, name, spec
-    )
+    found = find_endpoint(state.engine, name)
+    response.headers[config.PROXY_HARNESSES_HEADER] = proxy_harnesses_header(state.engine, found)
     return {}
 
 
