@@ -957,7 +957,12 @@ def test_a_serving_case_fails_unless_its_stats_count_the_chat_request(
 
 
 def test_a_smoke_test_finishes_once_its_serving_cases_did(
-    logged_in_api, qwen_on_the_hub, cluster, model_registry, object_store, monkeypatch
+    logged_in_api,
+    decision_model_on_the_hub,
+    cluster,
+    model_registry,
+    object_store,
+    monkeypatch,
 ):
     name = start(logged_in_api).json()["name"]
     answer_through_harnesses(logged_in_api, cluster, monkeypatch, name)
@@ -972,11 +977,15 @@ def test_a_smoke_test_finishes_once_its_serving_cases_did(
 
     reconcile(logged_in_api)
     waiting = smoke_test(logged_in_api)["status"]
-    for case in SERVING_CASES[:-1]:
-        cluster.endpoint_states[f"{name}-{case}"] = "running"
-        cluster.metrics[f"{name}-{case}"] = SERVED
-    cluster.endpoint_states["judge"] = "running"
-    cluster.metrics["judge"] = SERVED
+    # The judge and serve-router cases run Endpoints under other names.
+    for endpoint in [
+        *(f"{name}-{case}" for case in SERVING_CASES[:-2]),
+        "judge",
+        *router_endpoints(name),
+        "decision-model",
+    ]:
+        cluster.endpoint_states[endpoint] = "running"
+        cluster.metrics[endpoint] = SERVED
     reconcile(logged_in_api)
     reconcile(logged_in_api)
 
