@@ -201,6 +201,7 @@ A Harness is a Python file an Endpoint runs around its model:
 ```python
 from harness import Retry, check, tool
 
+
 @tool
 def word_count(text: str) -> int:
     """Counts the words in a text.
@@ -209,6 +210,7 @@ def word_count(text: str) -> int:
         text: The text to count.
     """
     return len(text.split())
+
 
 @check
 def no_apologies(text: str):
