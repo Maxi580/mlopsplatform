@@ -32,6 +32,9 @@ spec:
       containers:
         - name: postgres
           image: {{ .Values.images.postgres }}
+          resources:
+            limits:
+              memory: {{ .Values.memoryMb.postgres }}Mi
           env:
             - name: POSTGRES_USER
               value: {{ .Values.postgres.user }}

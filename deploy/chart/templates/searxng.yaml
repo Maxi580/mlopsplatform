@@ -43,6 +43,9 @@ spec:
         - name: searxng
           image: {{ .Values.images.searxng }}
           imagePullPolicy: IfNotPresent
+          resources:
+            limits:
+              memory: {{ .Values.memoryMb.searxng }}Mi
           ports:
             - containerPort: {{ .Values.ports.searxng }}
           volumeMounts:

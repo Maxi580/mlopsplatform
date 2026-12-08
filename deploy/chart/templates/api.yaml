@@ -33,6 +33,9 @@ spec:
         - name: api
           image: {{ .Values.images.api }}:{{ required "images.tag is set by install.sh" .Values.images.tag }}
           imagePullPolicy: IfNotPresent
+          resources:
+            limits:
+              memory: {{ .Values.memoryMb.api }}Mi
           envFrom:
             - configMapRef:
                 name: platform-settings

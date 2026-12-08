@@ -23,6 +23,9 @@ spec:
         - name: gpu-reporter
           image: {{ .Values.images.api }}:{{ required "images.tag is set by install.sh" .Values.images.tag }}
           imagePullPolicy: IfNotPresent
+          resources:
+            limits:
+              memory: {{ .Values.memoryMb.gpuReporter }}Mi
           command: [gpu-reporter]
           env:
             - name: GPU_REPORTER_PORT

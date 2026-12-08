@@ -110,6 +110,8 @@ prepare_host() {
   update_root_file /etc/rancher/k3s/config.yaml.d/mlp.yaml <<EOF && restart_k3s=true
 secrets-encryption: true
 default-runtime: nvidia
+kubelet-arg:
+  - "eviction-hard=$(value .kubeletEvictionHard)"
 EOF
   # k3s finds the nvidia runtime by itself, but gVisor needs a containerd template.
   update_root_file /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl <<'EOF' && restart_k3s=true

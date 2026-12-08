@@ -91,6 +91,18 @@ modelCacheHostPath: /var/lib/mlp/model-cache
 sandboxServerMemoryMb: 512
 # The Runner's memory, for every Harness's processes, each up to settings.harness_memory_mb.
 runnerMemoryMb: 16384
+# Each always-on workload's memory limit, so one that grows can't fill the machine: on a GB10 the
+# GPU shares that memory, and filling it freezes the machine instead of failing a job.
+memoryMb:
+  api: 4096
+  gpuReporter: 256
+  postgres: 2048
+  proxy: 2048
+  searxng: 1024
+  webui: 256
+# k3s evicts pods below these; setting any signal zeroes the rest, so all five keep their defaults
+# but memory, raised from 100Mi.
+kubeletEvictionHard: memory.available<10%,nodefs.available<10%,imagefs.available<15%,nodefs.inodesFree<5%,imagefs.inodesFree<5%
 # When `mlflow gc` purges what was deleted in MLflow, as cron.
 mlflowGcSchedule: "0 3 * * *"
 # install.sh prunes the BuildKit cache down to this size after building.
