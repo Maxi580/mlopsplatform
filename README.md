@@ -31,7 +31,20 @@ The vocabulary (Stage, Phase, Endpoint, Harness, ...) is in [`CONTEXT.md`](CONTE
 
 ## Install
 
-On Ubuntu or WSL (amd64 or arm64) with systemd and an NVIDIA driver ≥ 580:
+### Requirements
+
+Rough numbers:
+
+| | Minimum | Better |
+|---|---|---|
+| **OS** | Ubuntu (amd64 or arm64) with systemd. On Windows, Ubuntu in WSL 2 with systemd turned on. No macOS. | |
+| **GPU** | One NVIDIA GPU with 16 GB and driver ≥ 580. It is required: there is no CPU-only mode, and AMD is not supported. | 24 GB for models up to ~4B, 48–80 GB for 7–8B |
+| **Memory** | 16 GB RAM, 4 CPU cores | 32 GB RAM, 8+ cores |
+| **Disk** | ~250 GB free for `dev`, ~1 TB for `prod` | SSD |
+
+The disk holds the container images (~40 GB), the build cache, the Model Cache (downloaded models), the object store (Datasets, Checkpoints, trained models) and Postgres. Their sizes are set in `deploy/values-dev.yaml` and `values-prod.yaml`.
+
+On Ubuntu or WSL:
 
 ```sh
 git clone https://github.com/Maxi580/mlopsplatform && cd mlopsplatform
