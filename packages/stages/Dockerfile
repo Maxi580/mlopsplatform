@@ -17,6 +17,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
 RUN mkdir /opt/libcuda && echo 'INPUT(libcuda.so.1)' > /opt/libcuda/libcuda.so
 ENV LIBRARY_PATH=/opt/libcuda
 WORKDIR /app
+# uv gives up after 30 s by default, which slow links hit on the trainer images (~5 GB of wheels).
+ENV UV_HTTP_TIMEOUT=10800
 COPY pyproject.toml uv.lock ./
 # Dependencies before the code, so a code change rebuilds only the last layers.
 RUN uv sync --frozen --no-dev --package mlp-stages ${STAGES_EXTRA:+--extra "$STAGES_EXTRA"} --no-install-workspace
