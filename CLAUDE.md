@@ -2,16 +2,25 @@
 
 A Kubernetes-native MLOps platform to distill, finetune, quantize, evaluate and serve open-source LLMs. Components:
 
-- **CLI / Web UI**: thin clients; users build a Pipeline Request and talk only to the API / Can acces Kubeflow and MLFLow UIs.
-- **API** (FastAPI): validates the Pipeline Request, compiles it into a Kubeflow pipeline, tracks Pipelines, Datasets and Endpoints. All decisions live here.
+- **CLI / Web UI**: thin clients; users build a Pipeline Request and talk only to the API. They can also open the Kubeflow and MLflow UIs.
+- **API** (FastAPI): one service, split into `finetuning` and `serving`. Validates the Pipeline Request, compiles it into a Kubeflow pipeline, tracks Pipelines, Datasets and Endpoints, and runs the GPU Queue. All decisions live here.
 - **Stage entrypoints**: one container per Stage, run by Kubeflow; do the heavy lifting with TRL/PEFT, lm-eval and vLLM, log to MLflow, register outputs via the API.
-- **Sandbox**: the only place untrusted Python runs (RL rewards, generated benchmark code).
-- **Endpoints**: vLLM servers for a model, alive until stopped.
-- **Endpoint Proxy**: runs each Endpoint's Harnesses (users' Python `@prepare`/`@tool`/`@check` files) around its model, with the tool loop and Subagents, and traces every request.
-- **Runner**: runs Harness code under gVisor, with internet, served to the Endpoint Proxy over MCP.
-- **Installed, not ours**: Kubeflow Pipelines, MLflow, Postgres, SeaweedFS (one object store), Traefik (login + HTTPS).
+- **Endpoints**: a name with its own key, Context Files, Scripts and model, served by vLLM; Endpoints on one Base Model share a server.
+- **Endpoint Proxy**: checks keys, adds Context Files, runs Scripts around the model with the tool loop, routes, and traces every request.
+- **Sandbox**: the only place untrusted Python runs (Scripts, RL rewards, generated benchmark code), under gVisor and without internet.
+- **Installed, not ours**: Kubeflow Pipelines, MLflow, Postgres, SeaweedFS (one object store), Keycloak (login), Traefik (HTTPS).
 
-Details: spec #24, architecture #25 (★ = undecided), decisions #2–#23 (`gh issue view <n>`). Vocabulary: `CONTEXT.md`.
+Training and serving never use the GPU at the same time: a Pipeline pauses all Endpoints, and they come back when no Pipeline waits.
+
+Details: spec #141 and its sub-issues #142–#161 (`gh issue view <n>`). It replaces #24, #25 and, where they disagree, #2–#23. Vocabulary: `CONTEXT.md`.
+
+## The rewrite
+
+The branch `rewrite` rebuilds the platform along spec #141, one ticket after the other. Until its last ticket (#161) is done:
+
+- The code still holds parts the spec drops or replaces. The spec and `CONTEXT.md` describe the goal, not what every file does today.
+- Fresh install only: no migrations, no compatibility code.
+- Leave `README.md` and `docs/assets/architecture.svg` as they are; #161 updates them.
 
 ## Coding Guidelines
 
@@ -55,6 +64,10 @@ Judgement calls only. Anything a linter can check lives in the linter config.
 #### Constants
 - Declare Constants in env files and not at the top of the file
 
+## Tests
+
+CI runs the full test suite on every push. Agents run only the test files they change, and ruff. Never run the full suite, `install.sh`, the platform or the Smoke Test yourself; the user runs the Smoke Test.
+
 ## Documentation
 
 `README.md` is the only user-facing documentation; keep it true in the same commit as the change that alters it:
@@ -62,7 +75,7 @@ Judgement calls only. Anything a linter can check lives in the linter config.
 - "Install" and "Configuration and operating": install, upgrade, prerequisites or settings in `deploy/`.
 - "CLI": a new, renamed or removed `mlp` command or option.
 - "Your first model": a new tab, or a change to how a Pipeline is built or an Endpoint started in the Web UI.
-- "Reference": a new Stage, algorithm, Harness role or built-in.
+- "Reference": a new Stage, algorithm, Script role or built-in.
 
 Keep it short, in easy words, and written from the code.
 
@@ -78,4 +91,4 @@ Uses the five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `
 
 ### Domain docs
 
-Single-context: one `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Single-context: one `CONTEXT.md` at the repo root. See `docs/agents/domain.md`.
