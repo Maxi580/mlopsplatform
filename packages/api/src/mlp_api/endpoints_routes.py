@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from mlp_api.endpoints.environment import endpoint_service_url
 from mlp_api.endpoints.feedback import record_feedback
 from mlp_api.endpoints.keys import endpoint_opened_by, refresh_endpoint_key
 from mlp_api.endpoints.lifecycle import (
@@ -26,7 +27,6 @@ from mlp_api.endpoints.stats import endpoint_stats_summary, fetch_endpoint_stats
 from mlp_api.endpoints.stats_history import endpoint_history
 from mlp_api.harnesses.endpoint_harnesses import proxy_harnesses_header
 from mlp_api.judge.judging import Judging, set_endpoint_judging
-from mlp_api.pipelines.compiler import endpoint_service_url
 from mlp_core import api_paths, config
 from mlp_core.endpoint_spec import EndpointName, EndpointSpec, HarnessOptions
 

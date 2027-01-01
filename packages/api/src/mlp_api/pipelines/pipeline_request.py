@@ -7,7 +7,6 @@ from sqlalchemy import Engine
 
 from mlp_api.datasets.registry import find_dataset_version
 from mlp_api.endpoints.endpoint_model import tool_parser_tag
-from mlp_api.endpoints.lifecycle import find_endpoint
 from mlp_api.models.mlflow import MLflow
 from mlp_api.models.model_memory import model_file_reader
 from mlp_api.models.registry import find_referenced_model_version, pin_full_weights
@@ -18,12 +17,11 @@ from mlp_api.pipelines.hugging_face import HuggingFace, find_base_model, pin_bas
 from mlp_api.storage.object_store import ObjectStore
 from mlp_core import config
 from mlp_core.endpoint_spec import ServingOptions
-from mlp_core.gpu_share import Gpu, distill_serves_its_teacher, evaluate_serves_its_model
+from mlp_core.gpu_share import Gpu
 from mlp_core.pipeline_request.references import (
     dataset_reference,
     model_reference,
     split_dataset_reference,
-    split_endpoint_reference,
 )
 from mlp_core.pipeline_request.schema import Phase, PhaseConfiguration, PipelineRequest, Sweep
 from mlp_core.settings import Settings
@@ -124,9 +122,7 @@ def validate_pipeline_request(
     for loc, phase, _ in phase_configurations(request):
         if phase.teacher:
             try:
-                phase.teacher = pin_served_model(
-                    phase.teacher, token, hugging_face, engine, model_registry
-                )
+                phase.teacher = pin_served_model(phase.teacher, token, hugging_face, model_registry)
             except ValueError as reason:
                 errors.append(error([*loc, "teacher"], str(reason)))
 
@@ -150,14 +146,12 @@ def validate_pipeline_request(
     if evaluate:
         token = secrets.get("hf_token")
         try:
-            evaluate.model = pin_evaluated_model(
-                request, token, hugging_face, engine, model_registry
-            )
+            evaluate.model = pin_evaluated_model(request, token, hugging_face, model_registry)
             if any(benchmark.startswith("bfcl:") for benchmark in evaluate.benchmarks):
                 model = model_behind_output(request, evaluate.model)
                 try:
                     evaluate.serving = pin_tool_parser(
-                        model, evaluate.serving, token, hugging_face, engine, model_registry
+                        model, evaluate.serving, token, hugging_face, model_registry
                     )
                 except ValueError as reason:
                     errors.append(error(["evaluate", "benchmarks"], str(reason)))
@@ -224,12 +218,12 @@ def gpu_share_errors(request: PipelineRequest, settings: Settings) -> list[dict]
     # 1. The Pipeline's, empty if no step holds it or other errors stopped its calculation.
     shares = [(["gpu_share"], request.gpu_share)]
 
-    # 2. Those of a Teacher or evaluated model served in the step; a running Endpoint holds its own.
+    # 2. Those of a Teacher or evaluated model served in the step.
     distill, evaluate = request.distill, request.evaluate
     option = ["serving", "gpu_memory_utilization"]
-    if distill and distill.serving and distill_serves_its_teacher(distill.teacher, distill.api_url):
+    if distill and distill.serving:
         shares.append((["distill", *option], distill.serving.gpu_memory_utilization))
-    if evaluate and evaluate.serving and evaluate_serves_its_model(evaluate.model):
+    if evaluate and evaluate.serving:
         shares.append((["evaluate", *option], evaluate.serving.gpu_memory_utilization))
 
     # 3. The ones that can't fit.
@@ -460,15 +454,13 @@ def pin_distill(
     # 4. Any other Teacher pinned, with the tool parser its replies are read with (#17).
     token = secrets.get("hf_token")
     try:
-        distill.teacher = pin_served_model(
-            distill.teacher, token, hugging_face, engine, model_registry
-        )
+        distill.teacher = pin_served_model(distill.teacher, token, hugging_face, model_registry)
     except ValueError as reason:
         return [*errors, error(["distill", "teacher"], str(reason))]
     if tools:
         try:
             distill.serving = pin_tool_parser(
-                distill.teacher, distill.serving, token, hugging_face, engine, model_registry
+                distill.teacher, distill.serving, token, hugging_face, model_registry
             )
         except ValueError as reason:
             errors.append(error(["distill", "tools"], str(reason)))
@@ -492,9 +484,7 @@ def pin_quantize(
                 raise ValueError("`finetune` isn't enabled, so name the model to quantize")
             quantize.model = config.FINETUNE_OUTPUT
         else:
-            quantize.model = pin_served_model(
-                quantize.model, token, hugging_face, engine, model_registry
-            )
+            quantize.model = pin_served_model(quantize.model, token, hugging_face, model_registry)
             if is_quantized(quantize.model, token, hugging_face, model_registry, object_store):
                 raise ValueError(f"{quantize.model} is already quantized")
     except ValueError as reason:
@@ -537,7 +527,7 @@ def pin_speculate(
                 "the last Phase registers an Adapter; set `output: merged` on it, or quantize it"
             )
         if model not in outputs:
-            model = pin_served_model(model, token, hugging_face, engine, model_registry)
+            model = pin_served_model(model, token, hugging_face, model_registry)
             found = model.startswith("model:") and find_referenced_model_version(
                 model_registry, model
             )
@@ -646,17 +636,11 @@ def pin_dataset(engine: Engine, reference: str, row_formats, reader: str) -> str
 
 
 def pin_served_model(
-    model: str, token: str | None, hugging_face: HuggingFace, engine: Engine, model_registry: MLflow
+    model: str, token: str | None, hugging_face: HuggingFace, model_registry: MLflow
 ) -> str:
-    """A pinned Base Model or Model Version, or a running Endpoint; else ValueError."""
+    """A pinned Base Model or Model Version; else ValueError."""
     if model.startswith("hf:"):
         return pin_base_model(hugging_face, model, token)
-    if model.startswith("endpoint:"):
-        name = split_endpoint_reference(model)
-        found = find_endpoint(engine, name)
-        if found is None or found.status != "running":
-            raise ValueError(f"no Endpoint {name} is running")
-        return model
     found = find_referenced_model_version(model_registry, model)
     pinned = model_reference(found.name, found.version)
     if "speculator" in found.tags:
@@ -669,47 +653,34 @@ def pin_tool_parser(
     serving: ServingOptions | None,
     token: str | None,
     hugging_face: HuggingFace,
-    engine: Engine,
     model_registry: MLflow,
-) -> ServingOptions | None:
+) -> ServingOptions:
     """The serving options with the model's tool parser pinned; else ValueError."""
     parser = serving and serving.tool_parser
-    parser = parser or tool_parser_of(model, token, hugging_face, engine, model_registry)
+    parser = parser or tool_parser_of(model, token, hugging_face, model_registry)
     if parser is None:
         raise ValueError(f"{model} has no tool parser; name one in `serving.tool_parser`")
-    # A running Endpoint serves with its own options.
-    if model.startswith("endpoint:"):
-        return serving
     return (serving or ServingOptions()).model_copy(update={"tool_parser": parser})
 
 
 def tool_parser_of(
-    model: str, token: str | None, hugging_face: HuggingFace, engine: Engine, model_registry: MLflow
+    model: str, token: str | None, hugging_face: HuggingFace, model_registry: MLflow
 ) -> str | None:
-    """The tool parser vLLM reads the pinned model's or running Endpoint's tool calls with."""
-    if model.startswith("endpoint:"):
-        spec = find_endpoint(engine, split_endpoint_reference(model)).spec
-        return spec.get("tool_parser") or tool_parser_of(
-            spec["model"], None, hugging_face, engine, model_registry
-        )
+    """The tool parser vLLM reads the pinned model's tool calls with."""
     if model.startswith("hf:"):
         return config.TOOL_PARSERS.get(find_base_model(hugging_face, model, token)[1].model_type)
     # An Adapter tagged with no parser of its own takes its base's, as on an Endpoint.
     found = find_referenced_model_version(model_registry, model)
     if found.tags.get("weights") == "adapter" and "tool_parser" not in found.tags:
         base = found.tags["base_model"]
-        return tool_parser_of(base, token, hugging_face, engine, model_registry)
+        return tool_parser_of(base, token, hugging_face, model_registry)
     return tool_parser_tag(found.tags)
 
 
 def pin_evaluated_model(
-    request: PipelineRequest,
-    token: str | None,
-    hugging_face: HuggingFace,
-    engine: Engine,
-    model_registry: MLflow,
+    request: PipelineRequest, token: str | None, hugging_face: HuggingFace, model_registry: MLflow
 ) -> str:
-    """A Stage's output, a pinned Base Model or Model Version, or a running Endpoint; else error."""
+    """A Stage's output, or a pinned Base Model or Model Version; else ValueError."""
     model = request.evaluate.model
     if model is None:
         model = config.QUANTIZE_OUTPUT if request.quantize else config.FINETUNE_OUTPUT
@@ -719,11 +690,4 @@ def pin_evaluated_model(
             stage = model.removeprefix("@")
             raise ValueError(f"`{stage}` isn't enabled, so name the model to evaluate")
         return model
-    if model.startswith("endpoint:"):
-        name = split_endpoint_reference(model)
-        if request.evaluate.serving:
-            raise ValueError(f"Endpoint {name} serves with its own options; leave out `serving`")
-        # Other users' requests to a shared Endpoint would skew the measurement.
-        if request.evaluate.performance:
-            raise ValueError(f"`performance` is measured on a vLLM of its own, not Endpoint {name}")
-    return pin_served_model(model, token, hugging_face, engine, model_registry)
+    return pin_served_model(model, token, hugging_face, model_registry)

@@ -26,7 +26,7 @@ export default function JudgeSettings({
 }: {
   onSaved: (text: string, failed: boolean) => void;
 }) {
-  // Reloaded, as the button shows what's stored, which a Smoke Test or a failed save can change.
+  // Reloaded, as the button shows what's stored, which a failed save can change.
   const stored = useApi<Judge>(JUDGE, ENDPOINT_LIST_REFRESH_MS);
   const judge = stored.data;
   const schema = useApi<PublishedSchema>(SCHEMA).data;

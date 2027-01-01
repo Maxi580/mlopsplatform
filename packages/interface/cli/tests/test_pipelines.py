@@ -110,8 +110,7 @@ def test_ls_shows_owner_status_stages_and_links(logged_in, home, fake_api, platf
         "kubeflow_run_url": "/pipeline/#/runs/details/run-1",
         "mlflow_run_url": "/mlflow/#/runs/abc",
     }
-    older = {**pipeline, "id": 6, "mlflow_run_url": "https://mlflow.test/#/runs/old"}
-    fake_api.answers[api_paths.PIPELINES] = (200, [pipeline, older])
+    fake_api.answers[api_paths.PIPELINES] = (200, [pipeline])
 
     result = mlp("ls")
 
@@ -121,7 +120,6 @@ def test_ls_shows_owner_status_stages_and_links(logged_in, home, fake_api, platf
         assert value in row
     assert f"{fake_api.url}/pipeline/#/runs/details/run-1" in result.output
     assert f"{fake_api.url}/mlflow/#/runs/abc" in result.output
-    assert "https://mlflow.test/#/runs/old" in result.output
 
 
 def test_ls_says_why_a_pipeline_failed(logged_in, home, fake_api, platform_ca):

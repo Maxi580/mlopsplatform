@@ -177,9 +177,8 @@ def test_endpoints_send_the_login_token(logged_in, fake_api):
     assert fake_api.received == [(api_paths.ENDPOINTS, f"Bearer {TOKEN}")]
 
 
-def test_key_prints_the_newest_endpoints_key(logged_in, fake_api):
-    older = {**ENDPOINT, "status": "stopped", "key": "old-key"}
-    fake_api.answers[api_paths.ENDPOINTS] = (200, [{**ENDPOINT, "status": "stopped"}, older])
+def test_key_prints_a_stopped_endpoints_key(logged_in, fake_api):
+    fake_api.answers[api_paths.ENDPOINTS] = (200, [{**ENDPOINT, "status": "stopped"}])
 
     result = mlp_endpoints("key", "chat")
 

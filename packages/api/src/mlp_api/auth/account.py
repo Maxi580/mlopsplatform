@@ -6,7 +6,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from sqlalchemy import Column, Engine, Integer, String, Table, create_engine, delete, insert, select
 
-from mlp_api.storage.database import create_tables, metadata
+from mlp_api.storage.database import metadata
 from mlp_core.config import MIN_PASSWORD_LENGTH
 
 account = Table(
@@ -41,7 +41,7 @@ def set_password() -> None:
         sys.exit(f"The password needs at least {MIN_PASSWORD_LENGTH} characters")
 
     engine = create_engine(os.environ["DATABASE_URL"])
-    create_tables(engine)
+    metadata.create_all(engine)
     with engine.begin() as connection:
         connection.execute(delete(account))
         connection.execute(

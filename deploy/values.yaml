@@ -41,8 +41,6 @@ images:
   proxy: mlp-proxy
   # Runs Harness code under gVisor, with internet; built like the Sandbox's image.
   runner: mlp-runner
-  # The web search the Web search Harness uses, unmodified (AGPL-3.0); only the Runner reaches it.
-  searxng: searxng/searxng:2026.11.20-cd6d28091
   # Runs every Pipeline step but training, on the vLLM image, as `distill` and `evaluate` serve
   # models with it.
   stages: mlp-stages
@@ -64,7 +62,6 @@ ports:
   sandbox: 8090
   proxy: 8010
   runner: 8030
-  searxng: 8080
   gpuReporter: 8020
   webui: 8080
   postgres: 5432
@@ -98,7 +95,6 @@ memoryMb:
   gpuReporter: 256
   postgres: 2048
   proxy: 2048
-  searxng: 1024
   webui: 256
 # k3s evicts pods below these; setting any signal zeroes the rest, so all five keep their defaults
 # but memory, raised from 100Mi.
@@ -112,10 +108,6 @@ buildCacheGb: 50
 gpuQueue: gpu
 # What that queue may hand out at once in `nvidia.com/gpu`: install.sh sets it to all GPUs' slices.
 gpuQuota: 20
-# The Smoke Test's GPU steps and Endpoints wait in this queue instead: one at a time, as vLLM
-# misjudges its memory while another job starts beside it, borrowing at most this much of gpuQuota.
-smokeTestQueue: smoke-test
-smokeTestGpuPercent: 70
 
 # Kueue's Configuration; install.sh limits its pod and Deployment webhooks to the platform's
 # namespaces, so k3s's own pods are never held back.

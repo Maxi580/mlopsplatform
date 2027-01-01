@@ -4,7 +4,6 @@ import json
 import time
 
 import httpx2
-import pytest
 
 from mlp_core import config
 from mlp_proxy import harness_calls, harnessed_answer
@@ -377,54 +376,6 @@ def test_a_client_tool_named_like_a_harness_tool_is_refused(proxy, runner, model
     assert response.status_code == 400
 
 
-SUBAGENT = {
-    "type": "object",
-    "properties": {"task": {"type": "string"}, "role": {"type": "string"}},
-}
-
-
-def test_a_subagent_answers_from_a_fresh_conversation_on_the_same_model(proxy, runner, model, rows):
-    runner.add(
-        "subagents.spawn_subagent",
-        lambda task, role: {"result": {"system_prompt": f"You are a {role}.", "task": task}},
-        SUBAGENT,
-    )
-    model.replies = [
-        {"tool_calls": [("spawn_subagent", {"task": "Find X.", "role": "researcher"})]},
-        {"content": "X is 4."},
-        {"content": "The researcher says X is 4."},
-    ]
-
-    response = chat(proxy, routed(harness("subagents", {"spawn_subagent": "tool"})), stream=True)
-
-    assert model.requests[1]["messages"] == [
-        {"role": "system", "content": "You are a researcher."},
-        {"role": "user", "content": "Find X."},
-    ]
-    assert model.requests[2]["messages"][-1]["content"] == "X is 4."
-    assert content(response) == "The researcher says X is 4."
-    names = [name for name, _ in events(response) if name]
-    assert names == ["tool_call", "subagent_start", "subagent_end", "tool_result"]
-    assert {row["role"] for row in wait_for(rows, 2)} == {"tool", "subagent"}
-
-
-def test_a_subagent_deeper_than_the_limit_answers_422(proxy, runner, model):
-    runner.add(
-        "subagents.spawn_subagent",
-        lambda task, role: {"result": {"system_prompt": "Go.", "task": task}},
-        SUBAGENT,
-    )
-    model.replies = [{"tool_calls": [("spawn_subagent", {"task": "t", "role": "planner"})]}]
-    subagents = harness("subagents", {"spawn_subagent": "tool"})
-
-    response = chat(proxy, routed(subagents, limits={"subagent_depth": 0}))
-
-    assert response.status_code == 422
-    assert response.json() == {
-        "error": {"type": "harness_limit", "limit": "subagent_depth", "max": 0, "used": 1}
-    }
-
-
 def test_a_request_over_its_model_call_limit_answers_422(proxy, runner, model):
     runner.add("tools.weather", lambda city: {"result": "sunny"}, WEATHER)
     model.replies = [{"tool_calls": [("weather", {"city": "Rome"})]}] * 3
@@ -473,87 +424,3 @@ def test_a_retry_counts_against_the_same_limits(proxy, runner, model):
 
     assert response.status_code == 422
     assert response.json()["error"]["limit"] == "model_calls"
-
-
-def test_contexts_run_in_order_before_every_model_call_and_the_model_sees_their_messages(
-    proxy, runner, model, rows
-):
-    runner.add("tools.weather", lambda city: {"result": "sunny " * 100}, WEATHER)
-    runner.add(
-        "first.note",
-        lambda messages: {"result": [{"role": "system", "content": "one"}, *messages]},
-    )
-    runner.add(
-        "second.shorten",
-        lambda messages: {
-            "result": [
-                {**message, "content": message["content"][:5]}
-                if message["role"] == "tool"
-                else message
-                for message in messages
-            ]
-        },
-    )
-    model.replies = [{"tool_calls": [("weather", {"city": "Rome"})]}, {"content": "Sunny."}]
-    first = harness("first", {"note": "context"})
-    second = harness("second", {"shorten": "context"})
-
-    response = chat(proxy, routed(tools_harness("weather"), first, second))
-
-    assert response.json()["choices"][0]["message"]["content"] == "Sunny."
-    assert [request["messages"][0] for request in model.requests] == [
-        {"role": "system", "content": "one"}
-    ] * 2
-    assert model.requests[1]["messages"][-1] == {
-        "role": "tool",
-        "tool_call_id": "call-1-0",
-        "content": "sunny",
-    }
-    assert [name for name, _ in runner.calls] == [
-        "first.note",
-        "second.shorten",
-        "tools.weather",
-        "first.note",
-        "second.shorten",
-    ]
-    assert [row["role"] for row in wait_for(rows, 5)].count("context") == 4
-
-
-def test_contexts_run_in_subagents_too(proxy, runner, model):
-    runner.add(
-        "subagents.spawn_subagent",
-        lambda task, role: {"result": {"system_prompt": "You research.", "task": task}},
-        SUBAGENT,
-    )
-    runner.add(
-        "tidy.note",
-        lambda messages: {"result": [*messages[:-1], {"role": "user", "content": "Tidy."}]},
-    )
-    model.replies = [
-        {"tool_calls": [("spawn_subagent", {"task": "Find X.", "role": "researcher"})]},
-        {"content": "X is 4."},
-        {"content": "X is 4."},
-    ]
-    subagents = harness("subagents", {"spawn_subagent": "tool"})
-
-    chat(proxy, routed(subagents, harness("tidy", {"note": "context"})))
-
-    assert model.requests[1]["messages"] == [
-        {"role": "system", "content": "You research."},
-        {"role": "user", "content": "Tidy."},
-    ]
-
-
-@pytest.mark.parametrize(
-    "answer",
-    [{"error": "timed out after 2 s"}, {"result": [{"role": "assistant", "content": "x"}]}],
-)
-def test_a_failing_context_is_skipped_with_a_warning(proxy, runner, model, answer):
-    runner.add("broken.trim", lambda messages: answer)
-    model.replies = [{"content": "hi"}]
-
-    response = chat(proxy, routed(harness("broken", {"trim": "context"})))
-
-    assert response.json()["choices"][0]["message"]["content"] == "hi"
-    assert model.requests[0]["messages"] == CHAT["messages"]
-    assert response.headers["x-mlp-harness-warning"].startswith("broken: trim failed: ")

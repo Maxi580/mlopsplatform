@@ -16,8 +16,8 @@ class ObjectStore:
         self.bucket = os.environ["S3_BUCKET"]
         self.client = s3_client(os.environ["S3_ENDPOINT_URL"])
 
-    def upload_file(self, path: Path, key: str, bucket: str | None = None) -> None:
-        self.client.upload_file(str(path), bucket or self.bucket, key)
+    def upload_file(self, path: Path, key: str) -> None:
+        self.client.upload_file(str(path), self.bucket, key)
 
     def write(self, key: str, content: bytes, bucket: str | None = None) -> None:
         self.client.put_object(Bucket=bucket or self.bucket, Key=key, Body=content)

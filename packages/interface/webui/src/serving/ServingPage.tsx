@@ -157,8 +157,7 @@ export default function ServingPage() {
             <tbody>
               {endpoints.data.map((endpoint) => (
                 <EndpointRow
-                  // Older databases may have several stopped Endpoints with one name.
-                  key={`${endpoint.name}-${endpoint.created_at}`}
+                  key={endpoint.name}
                   endpoint={endpoint}
                   tokensPerSecond={tokensPerSecond[endpoint.name]}
                   judgeRunning={judgeRunning}

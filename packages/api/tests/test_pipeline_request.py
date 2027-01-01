@@ -7,7 +7,7 @@ from sqlalchemy import create_engine
 from mlp_api.datasets.registry import delete_dataset_version, upload_dataset_version
 from mlp_api.pipelines.hugging_face import HubModel
 from mlp_api.pipelines.pipeline_request import validate_pipeline_request
-from mlp_api.storage.database import create_tables
+from mlp_api.storage.database import metadata
 from mlp_core import config
 from mlp_core.pipeline_request.schema import Phase
 from mlp_core.settings import Settings
@@ -76,7 +76,7 @@ def hugging_face():
 @pytest.fixture
 def engine(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'platform.db'}")
-    create_tables(engine)
+    metadata.create_all(engine)
     yield engine
     engine.dispose()
 

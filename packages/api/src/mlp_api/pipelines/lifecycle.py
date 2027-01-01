@@ -3,7 +3,6 @@ from datetime import UTC, datetime
 
 from sqlalchemy import (
     JSON,
-    Boolean,
     Column,
     DateTime,
     Engine,
@@ -20,10 +19,8 @@ from mlp_api.auth.session import issue_step_token
 from mlp_api.pipelines.cluster import Cluster
 from mlp_api.pipelines.compiler import Resume, compile_pipeline
 from mlp_api.pipelines.mlflow_run import delete_pipeline_request
-from mlp_api.smoke_tests.cases import case_results
 from mlp_api.storage.database import metadata
 from mlp_core import config
-from mlp_core.endpoint_spec import without_stored_quantization
 from mlp_core.gpu_share import pipeline_gpu_shares
 from mlp_core.pipeline_request.schema import PipelineRequest
 
@@ -41,10 +38,6 @@ pipeline = Table(
     Column("kubeflow_run_id", String),
     Column("mlflow_run_url", String),
     Column("created_at", DateTime(timezone=True), nullable=False),
-    # A Smoke Test's case -> passed, failed or pending; NULL for every other Pipeline.
-    Column("cases", JSON(none_as_null=True)),
-    # Set once a finished Smoke Test's Datasets and Model Versions are deleted.
-    Column("cleaned_up", Boolean, nullable=False, default=False),
     # The failed or cancelled Pipeline this one resumes, and what it reuses from it.
     Column("resumed_from", Integer),
     Column("resume", JSON(none_as_null=True)),
@@ -112,9 +105,7 @@ def cancel_pipeline(engine: Engine, cluster: Cluster, pipeline_id: int) -> None:
         raise ValueError(f"Pipeline {pipeline_id} is still being submitted; try again")
     cluster.terminate_run(row.kubeflow_run_id)
     cluster.delete_secret(pipeline_secret_name(pipeline_id))
-    # The reconciler skips a cancelled Pipeline, so a Smoke Test's unfinished cases fail now.
-    cases = {} if row.cases is None else {"cases": case_results(row.cases, None, finished=True)}
-    set_pipeline(engine, pipeline_id, status="cancelled", **cases)
+    set_pipeline(engine, pipeline_id, status="cancelled")
 
 
 # What it made stays: Storage deletes that, and an Endpoint may serve it.
@@ -124,9 +115,6 @@ def delete_pipeline(state, pipeline_id: int) -> None:
     row = find_pipeline(engine, pipeline_id)
     if row.status not in config.FINISHED_STATUSES:
         raise ValueError(f"Pipeline {pipeline_id} is {row.status}; cancel it first")
-    # The reconciler finds a Smoke Test's leftovers only through its row.
-    if row.cases is not None and not row.cleaned_up:
-        raise ValueError(f"Smoke Test {pipeline_id} is still cleaning up; try again shortly")
     if row.mlflow_run_url is not None:
         delete_pipeline_request(state.model_registry, state.object_store, row.mlflow_run_url)
     if row.kubeflow_run_id is not None:
@@ -145,8 +133,7 @@ def list_pipelines(engine: Engine) -> list[dict]:
 def get_pipeline(engine: Engine, pipeline_id: int) -> dict:
     """The Pipeline as listed, plus its resolved request; LookupError if unknown."""
     row = find_pipeline(engine, pipeline_id)
-    # `mlp rerun` and a resume submit this request again, and a new one can't hold `quantization`.
-    return {**pipeline_summary(row), "request": without_stored_quantization(row.request)}
+    return {**pipeline_summary(row), "request": row.request}
 
 
 def mlflow_run_urls(engine: Engine) -> dict[str, str]:
@@ -170,7 +157,6 @@ def pipeline_summary(row) -> dict:
         "created_at": row.created_at.isoformat(),
         "kubeflow_run_url": row.kubeflow_run_id and kubeflow_run_url(row.kubeflow_run_id),
         "mlflow_run_url": row.mlflow_run_url,
-        "cases": row.cases,
         "resumed_from": row.resumed_from,
         "sweep": row.sweep,
     }
@@ -202,15 +188,12 @@ def set_pipeline(engine: Engine, pipeline_id: int, **values) -> None:
         )
 
 
-def find_running_request(engine: Engine, pipeline_id: int, smoke_test_case: str) -> PipelineRequest:
+def find_running_request(engine: Engine, pipeline_id: int) -> PipelineRequest:
     """The unfinished Pipeline's resolved request; LookupError if unknown, else ValueError."""
     row = find_pipeline(engine, pipeline_id)
     if row.status in config.FINISHED_STATUSES:
         raise ValueError(f"Pipeline {pipeline_id} already {row.status}")
-    # A Smoke Test keeps each case's request under the case's name.
-    is_smoke_test = row.cases is not None
-    stored = row.request[smoke_test_case] if is_smoke_test else row.request
-    return PipelineRequest.model_validate(without_stored_quantization(stored))
+    return PipelineRequest.model_validate(row.request)
 
 
 def find_pipeline(engine: Engine, pipeline_id: int):

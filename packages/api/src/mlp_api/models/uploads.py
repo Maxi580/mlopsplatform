@@ -1,6 +1,5 @@
 import math
 import uuid
-from pathlib import Path
 
 from sqlalchemy import JSON, Column, Engine, String, Table, delete, insert, select
 
@@ -100,21 +99,6 @@ def complete_model_upload(
     return register_model_files(
         object_store, model_registry, upload.name, prefix, upload.base, upload.tool_parser
     )
-
-
-def upload_model_directory(
-    object_store: ObjectStore, model_registry: MLflow, name: str, directory: Path
-) -> dict:
-    """The full-weight Model Version made of a local directory, checked like a user's upload."""
-    # 1. Every file under a prefix of its own; hidden ones, like a download's .cache, aren't model.
-    bucket, prefix = model_registry.artifact_bucket, upload_prefix(uuid.uuid4().hex)
-    for path in directory.rglob("*"):
-        relative = path.relative_to(directory).as_posix()
-        if path.is_file() and not any(part.startswith(".") for part in relative.split("/")):
-            object_store.upload_file(path, prefix + relative, bucket)
-
-    # 2. Checked and registered.
-    return register_model_files(object_store, model_registry, name, prefix, None, None)
 
 
 def register_model_files(

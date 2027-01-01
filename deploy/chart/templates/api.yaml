@@ -94,7 +94,7 @@ spec:
               value: {{ .Values.images.trainerUnsloth }}:{{ .Values.images.tag }}
             - name: MODEL_CACHE_PVC
               value: {{ .Values.modelCachePvc }}
-            # Where a Pipeline's `serve` step asks the API to start its Endpoint, inside the cluster.
+            # Where a Pipeline's `distill` and `sweep` steps report to the API, inside the cluster.
             - name: API_URL
               value: http://api.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ports.api }}
             # Where Pipeline steps send snippets.
@@ -103,9 +103,6 @@ spec:
             # Where the API loads and stops Harnesses.
             - name: RUNNER_URL
               value: http://runner.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ports.runner }}
-            # Where the Smoke Test sends its chat requests, traced like every user's.
-            - name: PROXY_URL
-              value: http://proxy.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ports.proxy }}
             # Endpoints run in this namespace, mount the Model Cache and have URLs under the domain.
             - name: PLATFORM_NAMESPACE
               valueFrom:
@@ -120,8 +117,6 @@ spec:
             # GPU steps and Endpoints wait for their GPUs in this Kueue queue.
             - name: GPU_QUEUE
               value: {{ .Values.gpuQueue }}
-            - name: SMOKE_TEST_GPU_QUEUE
-              value: {{ .Values.smokeTestQueue }}
             # Where each machine's reporter answers what its GPUs report.
             - name: GPU_REPORTER_PORT
               value: {{ .Values.ports.gpuReporter | quote }}

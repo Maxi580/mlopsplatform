@@ -196,13 +196,12 @@ data: ${JSON.stringify({ choices: [], mlp_step: step })}
 
 `;
 
-test("an answer's tool calls and Subagents fold above it, and a skipped Harness warns", async () => {
+test("an answer's tool calls fold above it, and a skipped Harness warns", async () => {
   const user = userEvent.setup();
   fakeEndpoint(
     [
       step("tool_call", { type: "tool_call", name: "run_python", arguments: '{"code": "1+1"}' }),
       step("tool_result", { type: "tool_result", name: "run_python", content: "2" }),
-      step("subagent_start", { type: "subagent_start", role: "researcher" }),
       `${chunk({ content: "It is 2." })}data: [DONE]
 
 `,
@@ -216,10 +215,9 @@ test("an answer's tool calls and Subagents fold above it, and a skipped Harness 
 
   const chat = screen.getByRole("region", { name: "Chat" });
   expect(await within(chat).findByText("It is 2.")).toBeInTheDocument();
-  expect(within(chat).getByText("3 steps")).toBeInTheDocument();
+  expect(within(chat).getByText("2 steps")).toBeInTheDocument();
   expect(within(chat).getByText('→ run_python({"code": "1+1"})')).toBeInTheDocument();
   expect(within(chat).getByText("← run_python: 2")).toBeInTheDocument();
-  expect(within(chat).getByText("Subagent (researcher) started")).toBeInTheDocument();
   expect(within(chat).getByText(/guard: check failed: timed out after 2 s/)).toHaveClass(
     "banner",
     "warning",

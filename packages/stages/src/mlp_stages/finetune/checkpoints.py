@@ -11,11 +11,9 @@ from mlp_core import config
 class CheckpointUploads(TrainerCallback):
     """Saves a Checkpoint every `minutes` and uploads it under `prefix`, keeping only the newest."""
 
-    def __init__(self, prefix: str, minutes: int, stop_after_checkpoint: bool):
+    def __init__(self, prefix: str, minutes: int):
         self.prefix = prefix
         self.interval = minutes * 60
-        # The Smoke Test's resume case stops here, as a cancel would.
-        self.stop_after_checkpoint = stop_after_checkpoint
         self.last_saved = time.monotonic()
 
     # The trainer saves only when told to, as the platform sets `save_strategy: no`.
@@ -26,8 +24,6 @@ class CheckpointUploads(TrainerCallback):
     def on_save(self, args, state, control, **kwargs):
         upload_checkpoint(Path(args.output_dir) / f"checkpoint-{state.global_step}", self.prefix)
         self.last_saved = time.monotonic()
-        if self.stop_after_checkpoint:
-            control.should_training_stop = True
 
 
 def upload_checkpoint(directory: Path, prefix: str) -> None:

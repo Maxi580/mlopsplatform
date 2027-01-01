@@ -9,8 +9,6 @@ from mlp_core.endpoint_spec import ServingOptions
 from mlp_core.gpu_share import (
     Gpu,
     colocated_vllm_share,
-    distill_serves_its_teacher,
-    evaluate_serves_its_model,
     training_gpu_share,
     with_gpu_share,
 )
@@ -35,11 +33,11 @@ def resolve_gpu_shares(
 
     # 1. Each step's own vLLM.
     distill, evaluate = request.distill, request.evaluate
-    if distill and distill_serves_its_teacher(distill.teacher, distill.api_url):
+    if distill and not distill.api_url:
         distill.serving = with_gpu_share(
             distill.serving or ServingOptions(), memory_of(distill.teacher), gpu, settings
         )
-    if evaluate and evaluate_serves_its_model(evaluate.model):
+    if evaluate:
         memory = memory_of(model_behind_output(request, evaluate.model))
         evaluate.serving = with_gpu_share(
             evaluate.serving or ServingOptions(), memory, gpu, settings

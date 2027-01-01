@@ -1,14 +1,12 @@
 import json
 import os
-from dataclasses import dataclass, field, replace
-from itertools import pairwise
+from dataclasses import dataclass, field
 
 from google.protobuf import json_format
 from kfp import dsl, kubernetes
 
 from mlp_core import config
 from mlp_core.endpoint_spec import serving_share
-from mlp_core.pipeline_request.references import checkpoint_prefix, split_endpoint_reference
 from mlp_core.pipeline_request.schema import PipelineRequest
 from mlp_core.settings import Settings
 
@@ -26,11 +24,8 @@ class StepEnvironment:
     # How the `distill` and `sweep` steps reach the API inside the cluster.
     api_url: str
     sandbox_url: str
-    # Where `evaluate` reaches an Endpoint's Service.
-    platform_namespace: str
-    # The Kueue LocalQueue every GPU step waits in, and the one a Smoke Test's wait in instead.
+    # The Kueue LocalQueue every GPU step waits in.
     gpu_queue: str
-    smoke_test_gpu_queue: str
 
     @classmethod
     def from_environment(cls) -> "StepEnvironment":
@@ -45,9 +40,7 @@ class StepEnvironment:
             object_store_bucket=os.environ["S3_BUCKET"],
             api_url=os.environ["API_URL"],
             sandbox_url=os.environ["SANDBOX_URL"],
-            platform_namespace=os.environ["PLATFORM_NAMESPACE"],
             gpu_queue=os.environ["GPU_QUEUE"],
-            smoke_test_gpu_queue=os.environ["SMOKE_TEST_GPU_QUEUE"],
         )
 
 
@@ -144,78 +137,6 @@ def evaluated_request(request: PipelineRequest, resume: Resume) -> PipelineReque
     return request.model_copy(update={"evaluate": evaluate})
 
 
-def compile_smoke_test(
-    pipeline_id: int,
-    name: str,
-    fetched: list[str],
-    sandbox: bool,
-    cases: dict[str, PipelineRequest],
-    adapter_users: dict[str, str],
-    steps: StepEnvironment,
-    settings: Settings,
-) -> dict:
-    """The Smoke Test's Kubeflow pipeline spec: fetch, then one node per case, named after it."""
-    # Its GPU steps run one at a time in their own queue, though the graph runs them side by side.
-    steps = replace(steps, gpu_queue=steps.smoke_test_gpu_queue)
-
-    @dsl.pipeline(name=name)
-    def pipeline():
-        # Every case may run once fetch passed, so one failing can't stop the others;
-        # KFP's backend turns ignore_upstream_failure into an exit hook, so cases can't chain.
-        fetched_task = fetch_step(fetched, steps, settings).set_display_name("fetch")
-        if sandbox:
-            sandbox_step(steps, settings).set_display_name(config.SMOKE_TEST_SANDBOX_CASE).after(
-                fetched_task
-            )
-        case_tasks = {}
-        for case, request in cases.items():
-            # A case of several steps (distill, sweep, Phases) passes or fails with its last one,
-            # and each of its steps runs only once the one before it passed.
-            case_steps, distilled, swept = [], "", ""
-            if request.distill:
-                case_steps.append(("distill", distill_step(pipeline_id, request, steps, settings)))
-                distilled = case_steps[-1][1].outputs["dataset"]
-            if request.sweep:
-                case_steps.append(("sweep", sweep_step(pipeline_id, request, steps, settings)))
-                swept = case_steps[-1][1].outputs["best_parameters"]
-            if request.finetune and case == config.SMOKE_TEST_RESUME_CASE:
-                # The first step stops after a Checkpoint, as a cancel would; the next continues it.
-                phase = (pipeline_id, request, steps, settings, distilled)
-                [interrupted] = finetune_steps(*phase, interrupt=True)
-                resume = Resume(checkpoint=checkpoint_prefix(pipeline_id, 0))
-                [resumed] = finetune_steps(*phase, resume)
-                case_steps += [("interrupted", interrupted), ("finetune", resumed)]
-            elif request.finetune:
-                # Every case shares the Smoke Test's Checkpoint prefixes, so only the resume case
-                # keeps Checkpoints; another case finishing would delete its Checkpoint.
-                names = [f"finetune-{phase.algorithm}" for phase in request.finetune.phases]
-                tasks = finetune_steps(
-                    pipeline_id, request, steps, settings, distilled, swept=swept, checkpoints=False
-                )
-                case_steps += zip(names, tasks, strict=True)
-            if request.quantize:
-                case_steps.append(
-                    ("quantize", quantize_step(pipeline_id, request, "", steps, settings))
-                )
-            if request.speculate:
-                speculated = speculate_step(pipeline_id, request, steps, settings)
-                case_steps.append(("speculate", speculated))
-            if request.evaluate:
-                case_steps.append(
-                    ("evaluate", evaluate_step(pipeline_id, request, steps, settings))
-                )
-            for step_name, task in case_steps[:-1]:
-                task.set_display_name(f"{case}-{step_name}")
-            case_tasks[case] = case_steps[-1][1].set_display_name(case)
-            for (_, earlier), (_, task) in pairwise([(None, fetched_task), *case_steps]):
-                task.after(earlier)
-            # An Adapter's quantize or evaluate case needs the finetune case that registers it.
-            if case in adapter_users:
-                case_steps[0][1].after(case_tasks[adapter_users[case]])
-
-    return pipeline_run_spec(pipeline)
-
-
 def fetch_step(references: list[str], steps: StepEnvironment, settings: Settings):
     @dsl.container_component
     def fetch(model_cache_size: str, references: str):
@@ -238,29 +159,23 @@ def distill_step(
     """The step that asks the Teacher about every prompt and registers the replies via the API."""
 
     @dsl.container_component
-    def distill(pipeline_id: str, request: str, teacher_url: str, dataset: dsl.OutputPath(str)):
+    def distill(pipeline_id: str, request: str, dataset: dsl.OutputPath(str)):
         return dsl.ContainerSpec(
             image=steps.stages_image,
             command=["mlp-stage", "distill"],
-            args=[pipeline_id, request, teacher_url, dataset],
+            args=[pipeline_id, request, dataset],
         )
 
-    # 1. Only a Base Model or Model Version Teacher runs here, on a GPU; the others have a URL.
     api_url = request.distill.api_url
-    teacher_url = api_url or endpoint_reference_url(request.distill.teacher, steps)
-
-    # 2. The step, with the step token to register the replies and an API Teacher's key.
-    task = distill(
-        pipeline_id=str(pipeline_id),
-        request=request.model_dump_json(),
-        teacher_url=teacher_url,
-    )
+    task = distill(pipeline_id=str(pipeline_id), request=request.model_dump_json())
+    # The step token registers the replies via the API.
     secrets = {"step_token": config.SECRET_ENV_VARS["step_token"]}
     if api_url:
         secrets["teacher_api_key"] = config.SECRET_ENV_VARS["teacher_api_key"]
     kubernetes.use_secret_as_env(task, config.PIPELINE_SECRET_NAME.format(id=pipeline_id), secrets)
     task.set_env_variable("API_URL", steps.api_url)
-    use_vllm(task, steps, settings, serving_share(request.distill.serving), not teacher_url)
+    # Any other Teacher runs here, on a GPU.
+    use_vllm(task, steps, settings, serving_share(request.distill.serving), on_gpu=not api_url)
     return task
 
 
@@ -310,9 +225,7 @@ def finetune_steps(
     settings: Settings,
     distilled_dataset="",
     resume: Resume | None = None,
-    interrupt: bool = False,
     swept="",
-    checkpoints: bool = True,
 ) -> list:
     """One step per unfinished Phase, handed the previous Model Version and `swept` if it asks."""
     trainer_image = steps.trainer_images[request.finetune.backend]
@@ -327,7 +240,6 @@ def finetune_steps(
         swept_parameters: str,
         checkpoint_minutes: str,
         resume_checkpoint: str,
-        stop_after_checkpoint: str,
         model_version: dsl.OutputPath(str),
     ):
         return dsl.ContainerSpec(
@@ -342,7 +254,6 @@ def finetune_steps(
                 swept_parameters,
                 checkpoint_minutes,
                 resume_checkpoint,
-                stop_after_checkpoint,
                 model_version,
             ],
         )
@@ -360,12 +271,8 @@ def finetune_steps(
             distilled_dataset=distilled_dataset,
             previous_model_version=previous_model_version,
             swept_parameters=swept if phase.params_from else "",
-            # The Smoke Test's interrupted step saves at step one; one without minutes keeps none.
-            checkpoint_minutes=(
-                "0" if interrupt else str(settings.checkpoint_minutes) if checkpoints else ""
-            ),
+            checkpoint_minutes=str(settings.checkpoint_minutes),
             resume_checkpoint=(index == finished and resume.checkpoint) or "",
-            stop_after_checkpoint="true" if interrupt else "",
         ).set_display_name(f"finetune-{phase.algorithm}")
         use_trainer(task, steps, settings, request.gpu_share)
         tasks.append(task)
@@ -462,40 +369,17 @@ def evaluate_step(
     """The step that runs the request's benchmarks, offline, against its model."""
 
     @dsl.container_component
-    def evaluate(pipeline_id: str, request: str, endpoint_url: str):
+    def evaluate(pipeline_id: str, request: str):
         return dsl.ContainerSpec(
             image=steps.stages_image,
             command=["mlp-stage", "evaluate"],
-            args=[pipeline_id, request, endpoint_url],
+            args=[pipeline_id, request],
         )
 
-    # 1. An Endpoint already serves its model; any other gets a vLLM of its own, on a GPU.
-    endpoint_url = endpoint_reference_url(request.evaluate.model, steps)
-
-    # 2. The step.
-    task = evaluate(
-        pipeline_id=str(pipeline_id),
-        request=request.model_dump_json(),
-        endpoint_url=endpoint_url,
-    )
-    use_vllm(task, steps, settings, serving_share(request.evaluate.serving), not endpoint_url)
+    task = evaluate(pipeline_id=str(pipeline_id), request=request.model_dump_json())
+    use_vllm(task, steps, settings, serving_share(request.evaluate.serving))
     task.set_env_variable("SANDBOX_URL", steps.sandbox_url)
     return task
-
-
-def endpoint_reference_url(model: str, steps: StepEnvironment) -> str:
-    """Where steps reach the `endpoint:` Reference's Service; empty for any other model."""
-    if not model.startswith("endpoint:"):
-        return ""
-    return endpoint_service_url(split_endpoint_reference(model), steps.platform_namespace)
-
-
-def endpoint_service_url(name: str, namespace: str) -> str:
-    """Where the API and Pipeline steps reach the Endpoint's vLLM inside the cluster."""
-    object_name = config.ENDPOINT_OBJECT_NAME.format(name=name)
-    return config.ENDPOINT_SERVICE_URL.format(
-        object_name=object_name, namespace=namespace, port=config.VLLM_PORT
-    )
 
 
 # A step that loads models, e.g. on vLLM: it reads the Model Cache offline and Model Versions from
@@ -518,22 +402,6 @@ def use_gpu(task, steps: StepEnvironment, settings: Settings, share: float) -> N
     kubernetes.add_pod_label(task, config.QUEUE_NAME_LABEL, steps.gpu_queue)
     if settings.gpu_sharing:
         task.set_env_variable(config.GPU_SHARE_ENV, str(share))
-
-
-# Runs snippets in the Sandbox, which only Pipeline steps can reach.
-def sandbox_step(steps: StepEnvironment, settings: Settings):
-    @dsl.container_component
-    def sandbox(sandbox_memory_mb: str):
-        return dsl.ContainerSpec(
-            image=steps.stages_image,
-            command=["mlp-stage", "check-sandbox"],
-            args=[sandbox_memory_mb],
-        )
-
-    task = sandbox(sandbox_memory_mb=str(settings.sandbox_memory_mb))
-    task.set_caching_options(False)
-    task.set_env_variable("SANDBOX_URL", steps.sandbox_url)
-    return task
 
 
 def pipeline_run_spec(pipeline) -> dict:

@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
-from huggingface_hub import HfApi, hf_hub_download, snapshot_download
+from huggingface_hub import HfApi, hf_hub_download
 from huggingface_hub.errors import HfHubHTTPError
 
 from mlp_core import config
@@ -82,9 +82,6 @@ class HuggingFace:
         return Path(
             hf_hub_download(repo, path, repo_type="dataset", revision=commit, token=False)
         ).read_bytes()
-
-    def download_model(self, repo: str, commit: str, directory: Path) -> None:
-        snapshot_download(repo, revision=commit, local_dir=directory, token=False)
 
     def search_models(self, word: str, token: str | None) -> list[dict]:
         """Text-generation models whose name holds the word, most downloaded first, each with

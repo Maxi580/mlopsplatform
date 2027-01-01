@@ -25,7 +25,6 @@ def finetune(
     swept_parameters: str,
     checkpoint_minutes: str,
     resume_checkpoint: str,
-    stop_after_checkpoint: str,
     model_version: str,
 ) -> None:
     """Trains one Phase and registers its output as a Model Version, written to `model_version`."""
@@ -85,14 +84,10 @@ def finetune(
         checkpoint = None
         if resume_checkpoint:
             checkpoint = checkpoints.download_checkpoint(resume_checkpoint, scratch / "resume")
-        # No checkpoint_minutes: a Smoke Test case that must leave the resume case's Checkpoint be.
         own_checkpoints = checkpoint_prefix(pipeline_id, index)
-        if checkpoint_minutes:
-            trainer.add_callback(
-                checkpoints.CheckpointUploads(
-                    own_checkpoints, int(checkpoint_minutes), bool(stop_after_checkpoint)
-                )
-            )
+        trainer.add_callback(
+            checkpoints.CheckpointUploads(own_checkpoints, int(checkpoint_minutes))
+        )
         try:
             trainer.train(resume_from_checkpoint=checkpoint and str(checkpoint))
         except torch.OutOfMemoryError as error:
@@ -102,10 +97,6 @@ def finetune(
                 "or a smaller Teacher; for grpo and rloo, fewer num_generations or another "
                 "vllm_gpu_memory_utilization."
             ) from None
-        # The Smoke Test's interrupted step leaves its Checkpoint and registers nothing.
-        if stop_after_checkpoint:
-            Path(model_version).write_text("")
-            return
 
         # 7. The output with the tokenizer and chat template, registered as the next Model Version,
         # which the next Phase starts from.
@@ -118,8 +109,7 @@ def finetune(
         Path(model_version).write_text(registered)
 
         # 8. The Phase succeeded, so its Checkpoints are no longer needed.
-        if checkpoint_minutes:
-            checkpoints.delete_checkpoints(own_checkpoints)
+        checkpoints.delete_checkpoints(own_checkpoints)
 
 
 # Rows of messages, which TRL renders with the chat template; TRL may only load after the backend.

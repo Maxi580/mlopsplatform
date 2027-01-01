@@ -13,13 +13,9 @@ from mlp_runner.harness_processes import HarnessCodeError, HarnessProcesses
 
 # Harness name -> its processes; the API loads every Harness here, again after a restart.
 harnesses: dict[str, HarnessProcesses] = {}
-# What the Endpoint Proxy sends a `prepare`, `context` or `check` function, by its role.
+# What the Endpoint Proxy sends a `prepare` or `check` function, by its role.
 ROLE_INPUT_SCHEMAS = {
     "prepare": {"type": "object", "properties": {"request": {"type": "object"}}},
-    "context": {
-        "type": "object",
-        "properties": {"messages": {"type": "array", "items": {"type": "object"}}},
-    },
     "check": {"type": "object", "properties": {"text": {"type": "string"}}},
 }
 
@@ -64,7 +60,7 @@ async def loaded_harnesses(request: Request) -> Response:
 async def load_harness(request: Request) -> Response:
     """The Harness's functions once loaded; 422 with the Python error, keeping the old one."""
     name, body = request.path_params["name"], await request.json()
-    processes = HarnessProcesses(body["code"], body["secrets"], body["version"], settings())
+    processes = HarnessProcesses(body["code"], body["version"], settings())
     try:
         functions = await processes.start()
     except HarnessCodeError as error:

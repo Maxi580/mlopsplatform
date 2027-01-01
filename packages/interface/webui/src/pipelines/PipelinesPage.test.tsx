@@ -84,14 +84,6 @@ test.each([
   expect(!!screen.queryByRole("button", { name: "Resume" })).toBe(offered);
 });
 
-test("a Smoke Test can't be resumed", async () => {
-  fakeApi(resumeRoutes({ ...running, status: "failed", cases: { sft: "failed" } }));
-  renderApp("/");
-
-  await screen.findByText("qwen-sft");
-  expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
-});
-
 test("a Resume left empty keeps the stored shares", async () => {
   const calls = fakeApi(resumeRoutes({ ...running, status: "failed" }));
   renderApp("/");

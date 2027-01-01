@@ -59,16 +59,6 @@ def serving_share(serving: ServingOptions | None) -> float:
     return SERVING_GPU_MEMORY_UTILIZATION if share is None else share
 
 
-def without_stored_quantization(stored: dict) -> dict:
-    """A stored spec or Pipeline Request without the since removed `quantization` serving option."""
-    # Stops at lists: they hold Phases and Tools, whose free-form settings aren't serving options.
-    return {
-        key: without_stored_quantization(value) if isinstance(value, dict) else value
-        for key, value in stored.items()
-        if key != "quantization"
-    }
-
-
 class Speculative(BaseModel):
     """Speculative decoding: `ngram` drafts from the context; a Speculator only for the pinned model
     it was trained for."""
@@ -104,7 +94,7 @@ HarnessName = Annotated[
 
 
 class HarnessLimits(BaseModel):
-    """What one request may use, its Subagents included; hitting one answers HTTP 422."""
+    """What one request may use; hitting one answers HTTP 422."""
 
     model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
 
@@ -114,8 +104,6 @@ class HarnessLimits(BaseModel):
     """Calls to Harness tools."""
     tokens: int = Field(HARNESS_LIMITS["tokens"], gt=0)
     """Prompt and answer tokens of every model call."""
-    subagent_depth: int = Field(HARNESS_LIMITS["subagent_depth"], ge=0)
-    """How deep Subagents may start Subagents of their own."""
 
 
 class HarnessOptions(BaseModel):

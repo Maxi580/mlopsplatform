@@ -54,11 +54,8 @@ def phase_process(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "stdout", sys.stdout)
     monkeypatch.setattr(sys, "stderr", sys.stderr)
 
-    def run(stop_after_checkpoint="", checkpoint_minutes="30"):
-        arguments = [
-            *("7", "0", json.dumps(REQUEST), "", "", ""),
-            *(checkpoint_minutes, "", stop_after_checkpoint),
-        ]
+    def run():
+        arguments = ["7", "0", json.dumps(REQUEST), "", "", "", "30", ""]
         monkeypatch.setattr(sys, "argv", ["mlp-stage", "finetune", *arguments, str(fakes.output)])
         main()
 
@@ -108,32 +105,16 @@ def test_a_phase_registers_its_model_version_and_writes_the_output(phase_process
     assert phase_process.deleted == ["checkpoints/7/0/"]
 
 
-def test_a_phase_without_checkpoint_minutes_leaves_the_checkpoints_under_its_prefix(
-    phase_process,
-):
-    phase_process.run(checkpoint_minutes="")
-
-    assert phase_process.registered == ["run-1"]
-    assert phase_process.deleted == []
-
-
-def test_an_interrupted_phase_registers_nothing_and_writes_an_empty_output(phase_process):
-    phase_process.run(stop_after_checkpoint="true")
-
-    assert phase_process.output.read_text() == ""
-    assert phase_process.registered == []
-
-
 def test_a_due_checkpoint_is_saved_and_uploaded(monkeypatch):
     pytest.importorskip("torch", reason="needs a trainer extra, e.g. uv sync --extra hf")
     from mlp_stages.finetune import checkpoints
 
     uploaded = []
     monkeypatch.setattr(checkpoints, "upload_checkpoint", lambda *arguments: uploaded.append(1))
-    callback = checkpoints.CheckpointUploads("checkpoints/7/0/", 0, False)
+    callback = checkpoints.CheckpointUploads("checkpoints/7/0/", 0)
     args = SimpleNamespace(output_dir="out")
     state = SimpleNamespace(global_step=3)
-    control = SimpleNamespace(should_save=False, should_training_stop=False)
+    control = SimpleNamespace(should_save=False)
 
     callback.on_step_end(args, state, control)
     callback.on_save(args, state, control)

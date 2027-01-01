@@ -11,31 +11,17 @@ import mlflow
 
 from mlp_core import config
 from mlp_core.endpoint_spec import ServingOptions, VllmModel, vllm_args
-from mlp_core.pipeline_request.references import (
-    split_base_model_reference,
-    split_endpoint_reference,
-    split_model_reference,
-)
+from mlp_core.pipeline_request.references import split_base_model_reference, split_model_reference
 
 
 @contextmanager
 def served_model(
-    model: str,
-    options: ServingOptions | None,
-    served_name: str,
-    endpoint_url: str,
-    scratch: Path,
-) -> Iterator[tuple[str, str, VllmModel | None]]:
-    """The URL and name it is served under, and what vLLM loads (None for an Endpoint)."""
-    # 1. A running Endpoint, under its name.
-    if endpoint_url:
-        yield endpoint_url, split_endpoint_reference(model), None
-        return
-
-    # 2. Otherwise a vLLM of its own, with the serving options, from the Model Cache.
+    model: str, options: ServingOptions | None, served_name: str, scratch: Path
+) -> Iterator[VllmModel]:
+    """What a vLLM of its own loads, which serves it at LOCAL_VLLM_URL until the block ends."""
     loaded = vllm_model(model, scratch)
     with running_vllm(vllm_args(options or ServingOptions(), loaded, served_name)):
-        yield config.LOCAL_VLLM_URL, served_name, loaded
+        yield loaded
 
 
 @contextmanager

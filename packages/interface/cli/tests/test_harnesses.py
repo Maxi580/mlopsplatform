@@ -16,7 +16,6 @@ WEATHER = {
         {"name": "weather", "role": "tool", "description": "Says the weather."},
         {"name": "short", "role": "check", "description": ""},
     ],
-    "secret_names": ["API_TOKEN"],
     "endpoints": ["chat"],
 }
 
@@ -38,25 +37,17 @@ def test_harnesses_lists_each_with_its_roles_tools_and_endpoints(logged_in, fake
     ]
 
 
-def test_create_sends_the_files_code_its_settings_and_secrets(logged_in, fake_api, tmp_path):
+def test_create_sends_the_files_code_and_its_settings(logged_in, fake_api, tmp_path):
     fake_api.answers[api_paths.HARNESSES] = (201, WEATHER)
     file = tmp_path / "weather.py"
     file.write_text("from harness import tool\n")
 
-    result = mlp(
-        "harnesses", "create", "weather", "--file", str(file), "--check-mode", "stream",
-        "--secret", "API_TOKEN=s3cret",
-    )  # fmt: skip
+    result = mlp("harnesses", "create", "weather", "--file", str(file), "--check-mode", "stream")
 
     assert result.exit_code == 0, result.output
     assert fake_api.received[-1] == (
         api_paths.HARNESSES,
-        {
-            "name": "weather",
-            "code": "from harness import tool\n",
-            "check_mode": "stream",
-            "secrets": {"API_TOKEN": "s3cret"},
-        },
+        {"name": "weather", "code": "from harness import tool\n", "check_mode": "stream"},
     )
 
 
@@ -71,14 +62,14 @@ def test_a_harness_the_runner_refuses_prints_the_python_error(logged_in, fake_ap
     assert "ModuleNotFoundError: No module" in result.output
 
 
-def test_update_changes_only_what_it_names_and_an_empty_secret_removes_it(logged_in, fake_api):
+def test_update_changes_only_what_it_names(logged_in, fake_api):
     path = api_paths.HARNESS.format(name="weather")
     fake_api.answers[path] = (200, WEATHER)
 
-    result = mlp("harnesses", "update", "weather", "--max-retries", "4", "--secret", "OLD=")
+    result = mlp("harnesses", "update", "weather", "--max-retries", "4")
 
     assert result.exit_code == 0, result.output
-    assert fake_api.received[-1] == (path, {"max_retries": 4, "secrets": {"OLD": None}})
+    assert fake_api.received[-1] == (path, {"max_retries": 4})
 
 
 def test_an_endpoint_starts_with_its_harnesses_and_system_prompt(logged_in, fake_api):

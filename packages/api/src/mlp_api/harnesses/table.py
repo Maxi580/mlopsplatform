@@ -16,8 +16,6 @@ harness = Table(
     # What the Runner found in the code: each function's name, role and description, and a tool's
     # parameters; None until the Runner first loaded it.
     Column("functions", JSON),
-    # Its Harness Secrets' names; their values live only in its Kubernetes Secret.
-    Column("secret_names", JSON, nullable=False, default=[]),
     Column("built_in", Boolean, nullable=False, default=False),
     Column("owner", String, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
@@ -29,7 +27,7 @@ harness = Table(
 # The built-ins seeded once, so one a user deleted stays deleted across upgrades.
 seeded_harness = Table("seeded_harness", metadata, Column("name", String, primary_key=True))
 
-# One `prepare`, `check`, `tool` or Subagent call the Endpoint Proxy made, kept for a while.
+# One `prepare`, `check` or `tool` call the Endpoint Proxy made, kept for a while.
 harness_call = Table(
     "harness_call",
     metadata,

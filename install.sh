@@ -294,7 +294,7 @@ install_kueue() {
 }
 
 install_platform_chart() {
-  log "Installing the platform chart (API, Sandbox, Runner, SearXNG, Endpoint Proxy, Web UI, Postgres, TLS, routes)"
+  log "Installing the platform chart (API, Sandbox, Runner, Endpoint Proxy, Web UI, Postgres, TLS, routes)"
   helm upgrade --install mlp "$ROOT/deploy/chart" --namespace "$(value .namespaces.platform)" \
     -f "$VALUES" --set images.tag="$TAG" --set settings.gpu_count="$GPU_COUNT" \
     --set settings.gpu_sharing="$GPU_SHARING" --set gpuQuota="$(( GPU_COUNT * GPU_SLICES ))" --wait --timeout 10m

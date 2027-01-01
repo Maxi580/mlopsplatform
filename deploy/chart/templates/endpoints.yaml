@@ -22,10 +22,6 @@ rules:
   - apiGroups: [""]
     resources: [pods/log]
     verbs: [get]
-  # Each Harness's write-only secrets, which the API hands the Runner.
-  - apiGroups: [""]
-    resources: [secrets]
-    verbs: [get, create, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

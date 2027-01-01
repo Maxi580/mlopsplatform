@@ -7,7 +7,7 @@ from mlp_core import config
 
 
 class DocumentTools:
-    """The file tools over an Endpoint's Documents, which the model and its Subagents may call."""
+    """The file tools over an Endpoint's Documents, which the model may call."""
 
     def __init__(self, documents: list):
         self.documents = {document.name: document for document in documents}

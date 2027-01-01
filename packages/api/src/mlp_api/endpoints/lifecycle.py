@@ -1,7 +1,6 @@
 import logging
 import threading
 import uuid
-from dataclasses import replace
 from datetime import UTC, datetime
 
 from sqlalchemy import Engine, delete, insert, select, update
@@ -21,12 +20,7 @@ from mlp_api.models.model_memory import find_model_memory
 from mlp_api.pipelines.cluster import Cluster
 from mlp_api.pipelines.failure import failure_reason
 from mlp_core import config
-from mlp_core.endpoint_spec import (
-    EndpointSpec,
-    HarnessOptions,
-    serving_share,
-    without_stored_quantization,
-)
+from mlp_core.endpoint_spec import EndpointSpec, HarnessOptions, serving_share
 from mlp_core.gpu_share import with_gpu_share
 
 logger = logging.getLogger(__name__)
@@ -44,7 +38,6 @@ def start_endpoint(
     state,
     name: str,
     spec: EndpointSpec,
-    smoke_test: bool = False,
     profile: EndpointProfile | None = None,
 ) -> dict:
     """The new Endpoint, pending until vLLM is ready; ValueError if its model can't be served."""
@@ -79,13 +72,13 @@ def start_endpoint(
             )
 
         # 4. Its Kubernetes objects.
-        return create_endpoint_objects(state, name, endpoint_uuid, spec, model, smoke_test)
+        return create_endpoint_objects(state, name, endpoint_uuid, spec, model)
 
 
 def restart_endpoint(state, name: str, gpu_share: float | None = None) -> dict:
     """The stopped or failed Endpoint at its URL and key, on a new GPU Share if given; pending."""
     with endpoints_lock:
-        # 1. Only one that doesn't run; older databases may have several rows, the newest counts.
+        # 1. Only one that doesn't run.
         found = find_endpoint(state.engine, name)
         if found is None:
             raise LookupError(f"No Endpoint {name}")
@@ -93,7 +86,7 @@ def restart_endpoint(state, name: str, gpu_share: float | None = None) -> dict:
             raise EndpointConflict(f"Endpoint {name} is {found.status}; stop it first")
 
         # 2. What vLLM loads from the pinned spec, on the new or stored GPU Share, with cache room.
-        stored = EndpointSpec.model_validate(without_stored_quantization(found.spec))
+        stored = EndpointSpec.model_validate(found.spec)
         if gpu_share is not None:
             stored = stored.model_copy(update={"gpu_memory_utilization": gpu_share})
         refuse_impossible_gpu_share(state, stored)
@@ -143,7 +136,7 @@ def set_endpoint_harnesses(state, name: str, options: HarnessOptions) -> dict:
         found = find_endpoint(state.engine, name)
         if found is None:
             raise LookupError(f"No Endpoint {name}")
-        spec = EndpointSpec.model_validate(without_stored_quantization(found.spec))
+        spec = EndpointSpec.model_validate(found.spec)
         spec = spec.model_copy(update=dict(options))
         # The model's parser is looked up only for tools, as that asks Hugging Face.
         refuse_unrunnable_harnesses(
@@ -189,19 +182,11 @@ def preview_endpoint(state, spec: EndpointSpec) -> EndpointSpec:
 
 
 def create_endpoint_objects(
-    state,
-    name: str,
-    endpoint_uuid: str,
-    spec: EndpointSpec,
-    model: EndpointModel,
-    smoke_test: bool = False,
+    state, name: str, endpoint_uuid: str, spec: EndpointSpec, model: EndpointModel
 ) -> dict:
     """The Endpoint once Kubernetes has its objects; after a failure none, and it is stopped."""
     cluster = state.cluster
     environment = cluster.endpoint_environment
-    # A Smoke Test's Endpoint waits for its GPU Share behind the Smoke Test's other GPU jobs.
-    if smoke_test:
-        environment = replace(environment, gpu_queue=environment.smoke_test_gpu_queue)
     # Only the API calls its own Endpoints, so they have no route, and their answers aren't traced.
     platform = name in config.PLATFORM_ENDPOINT_NAMES
     manifests = endpoint_manifests(
@@ -259,7 +244,7 @@ def stop_endpoint(engine: Engine, cluster: Cluster, name: str) -> None:
 
 
 def delete_endpoint(state, name: str) -> None:
-    """Deletes the name's stopped Endpoints, Documents and history; LookupError if none,
+    """Deletes the stopped Endpoint, its Documents and history; LookupError if there is none,
     ValueError if it runs."""
     engine = state.engine
     # The history goes under the lock, so an Endpoint started meanwhile keeps a fresh experiment.
@@ -318,8 +303,7 @@ def endpoint_summary(row, domain: str) -> dict:
         "owner": row.owner,
         "model": row.spec["model"],
         "spec": row.spec,
-        # Endpoints stored before #116 left out the then default.
-        "gpu_share": row.spec.get("gpu_memory_utilization", config.SERVING_GPU_MEMORY_UTILIZATION),
+        "gpu_share": row.spec["gpu_memory_utilization"],
         "status": row.status,
         "failure": row.failure,
         "url": config.ENDPOINT_URL.format(domain=domain, uuid=row.uuid),
@@ -343,10 +327,8 @@ def endpoint_summary(row, domain: str) -> dict:
 
 
 def find_endpoint(engine: Engine, name: str):
-    """The Endpoint with the name, or None; the newest, where older databases have several."""
     with engine.connect() as connection:
-        query = select(endpoint).where(endpoint.c.name == name).order_by(endpoint.c.id.desc())
-        return connection.execute(query).first()
+        return connection.execute(select(endpoint).where(endpoint.c.name == name)).first()
 
 
 # A stopped Endpoint stays stopped; only a restart brings it back.

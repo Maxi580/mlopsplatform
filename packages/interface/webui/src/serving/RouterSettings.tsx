@@ -43,7 +43,7 @@ export default function RouterSettings({
   endpoints: Endpoint[];
   onSaved: (text: string, failed: boolean) => void;
 }) {
-  // Reloaded, as the button shows what's stored, which a Smoke Test or a failed save can change.
+  // Reloaded, as the button shows what's stored, which a failed save can change.
   const stored = useApi<Router>(ROUTER, ENDPOINT_LIST_REFRESH_MS);
   const router = stored.data;
   const [draft, setDraft] = useState<Draft>();

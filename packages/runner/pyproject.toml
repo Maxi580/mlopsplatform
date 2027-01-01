@@ -10,8 +10,6 @@ dependencies = [
     "docstring-parser",
     "httpx2>=2.13.1",
     "jsonschema",
-    "markdownify",
-    "readabilipy",
 ]
 
 [tool.uv.sources]

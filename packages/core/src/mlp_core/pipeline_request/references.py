@@ -64,11 +64,6 @@ def benchmark_reference(harness: str, task: str) -> str:
     return f"{harness}:{task}"
 
 
-def split_endpoint_reference(reference: str) -> str:
-    """The Endpoint name an `endpoint:` Reference names."""
-    return reference.removeprefix("endpoint:")
-
-
 def benchmark_directory(model_cache: Path, benchmark: str) -> Path:
     """Where the Model Cache holds a `harness:task` benchmark's datasets."""
     return model_cache / BENCHMARKS_DIRECTORY / Path(*split_benchmark_reference(benchmark))

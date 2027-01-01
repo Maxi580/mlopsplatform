@@ -13,7 +13,7 @@ type Props = {
   id: string;
   label: string;
   value: string;
-  // The References the field takes, e.g. `hf:`, `model:`, `endpoint:` and `@finetune`.
+  // The References the field takes, e.g. `hf:`, `model:` and `@finetune`.
   references: string[];
   catalog: Catalog;
   invalid?: boolean;
@@ -21,8 +21,8 @@ type Props = {
   onChange: (value: string) => void;
 };
 
-/** A model field's picker: this Pipeline's outputs, our Model Versions, open-source models from
- * the Hub and running Endpoints, each group only where the field takes it. */
+/** A model field's picker: this Pipeline's outputs, our Model Versions and open-source models from
+ * the Hub, each group only where the field takes it. */
 export default function ModelPicker({ references, catalog, ...props }: Props) {
   const [typed, setTyped] = useState("");
   const hub = useBaseModels(references.includes("hf:"), typed, catalog.hfToken);
@@ -37,17 +37,6 @@ export default function ModelPicker({ references, catalog, ...props }: Props) {
       label: "Open source",
       choices: hub.models.map(baseModelChoice),
       searched: hub.searched,
-    });
-  if (references.includes("endpoint:"))
-    groups.push({
-      label: "Endpoints",
-      choices: catalog.endpoints
-        .filter((endpoint) => endpoint.status === "running")
-        .map((endpoint) => ({
-          value: `endpoint:${endpoint.name}`,
-          label: endpoint.name,
-          detail: endpoint.model,
-        })),
     });
 
   return <Combobox {...props} groups={groups} placeholder="Search models…" onType={setTyped} />;

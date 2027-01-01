@@ -25,8 +25,8 @@ import type { Endpoint } from "../serving/endpoint";
 import type { Router } from "../serving/RouterSettings";
 
 type Rating = "up" | "down";
-// A tool call, its result, or a Subagent starting or ending, as the Endpoint Proxy streams it.
-type Step = { type: string; name?: string; role?: string; arguments?: string; content?: string };
+// A tool call or its result, as the Endpoint Proxy streams it.
+type Step = { type: string; name?: string; arguments?: string; content?: string };
 type Turn = {
   role: "user" | "assistant";
   content: string;
@@ -345,8 +345,6 @@ function harnessError(text: string): string | undefined {
 function stepText(step: Step): string {
   if (step.type === "tool_call") return `→ ${step.name}(${step.arguments ?? ""})`;
   if (step.type === "tool_result") return `← ${step.name}: ${step.content ?? ""}`;
-  if (step.type === "subagent_start") return `Subagent (${step.role}) started`;
-  if (step.type === "subagent_end") return `Subagent (${step.role}) answered`;
   return JSON.stringify(step);
 }
 

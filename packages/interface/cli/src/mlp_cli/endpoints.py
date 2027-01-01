@@ -269,15 +269,14 @@ def show(name: str) -> None:
 
 
 def named_endpoint(name: str) -> dict:
-    """The newest Endpoint with the name, from the API; exits if there is none."""
+    """The Endpoint with the name, from the API; exits if there is none."""
     with api_client() as client:
         listing = exit_on_error(client.get(api_paths.ENDPOINTS)).json()
-    # Newest first, so the first is the one older databases restart.
-    named = [e for e in listing if e["name"] == name]
-    if not named:
+    found = next((endpoint for endpoint in listing if endpoint["name"] == name), None)
+    if found is None:
         typer.echo(f"No Endpoint {name}", err=True)
         raise typer.Exit(1)
-    return named[0]
+    return found
 
 
 def echo_profile(found: dict) -> None:

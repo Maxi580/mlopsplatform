@@ -50,7 +50,7 @@ from mlp_core.config import (
     UNCALIBRATED_SCHEMES,
     WEIGHT_METHODS,
 )
-from mlp_core.endpoint_spec import ENDPOINT_NAME_PATTERN, ServingOptions
+from mlp_core.endpoint_spec import ServingOptions
 from mlp_core.pipeline_request.references import (
     MODEL_NAME_PATTERN,
     BaseModelReference,
@@ -58,8 +58,6 @@ from mlp_core.pipeline_request.references import (
     ModelReference,
 )
 
-EndpointReference = Annotated[str, Field(pattern=f"^endpoint:{ENDPOINT_NAME_PATTERN}$")]
-InClusterTeacher = TypeAdapter(BaseModelReference | ModelReference | EndpointReference)
 JobTeacher = TypeAdapter(BaseModelReference | ModelReference)
 
 
@@ -379,9 +377,8 @@ class Distill(Strict):
     dataset: DatasetReference = Field(**reads([PROMPT_ROW_FORMAT]))
     """The prompts to ask the Teacher: a Dataset of `prompt` rows."""
     # Any other name is a model at `api_url`.
-    teacher: str = Field(json_schema_extra={"references": ["hf:", "model:", "endpoint:"]})
-    """A Base Model or Model Version run here, a running Endpoint, or the name of a model at
-    `api_url`."""
+    teacher: str = Field(json_schema_extra={"references": ["hf:", "model:"]})
+    """A Base Model or Model Version run here, or the name of a model at `api_url`."""
     api_url: str | None = Field(
         None, pattern=r"^https?://\S+$", title="API URL", **applies_if("external_teacher")
     )
@@ -402,12 +399,10 @@ class Distill(Strict):
     def check_teacher(self) -> "Distill":
         if self.api_url is None:
             try:
-                InClusterTeacher.validate_python(self.teacher)
+                JobTeacher.validate_python(self.teacher)
             except ValidationError:
-                raise ValueError(
-                    "`teacher` is hf:…, model:… or endpoint:…, or a model at `api_url`"
-                ) from None
-        if self.serving and (self.api_url or self.teacher.startswith("endpoint:")):
+                raise ValueError("`teacher` is hf:… or model:…, or a model at `api_url`") from None
+        if self.serving and self.api_url:
             raise ValueError("this Teacher serves with its own options; leave out `serving`")
         return self
 
@@ -500,15 +495,11 @@ class Performance(Strict):
 
 
 class Evaluate(Strict):
-    """Benchmarks from the catalog, run against a model or a running Endpoint."""
+    """Benchmarks from the catalog, run against a model."""
 
     # Validation names `@quantize` or `@finetune` when none is given.
     model: (
-        BaseModelReference
-        | ModelReference
-        | EndpointReference
-        | Literal[FINETUNE_OUTPUT, QUANTIZE_OUTPUT]
-        | None
+        BaseModelReference | ModelReference | Literal[FINETUNE_OUTPUT, QUANTIZE_OUTPUT] | None
     ) = None
     """The model to evaluate; the Pipeline's last Model Version when left out."""
     benchmarks: list[Literal[tuple(BENCHMARKS)]] = []
@@ -516,7 +507,7 @@ class Evaluate(Strict):
     limit: int | None = Field(None, gt=0)
     """Samples per benchmark, for a quick look; such scores don't compare with full runs."""
     serving: ServingOptions | None = None
-    """How vLLM serves the model; an Endpoint serves with its own."""
+    """How vLLM serves the model."""
     # Measured only when set, so evaluations stay fast by default.
     performance: Performance | None = None
     """Serving speed, measured with synthetic chat requests."""

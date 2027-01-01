@@ -30,7 +30,7 @@ class HarnessCalls:
     ):
         self.endpoint, self.trace_id, self.send_warning = endpoint, trace_id, send_warning
         self.rows: list[dict] = []
-        # What the request's model calls used, retries and Subagents included, against its limits.
+        # What the request's model calls used, retries included, against its limits.
         self.usage = RunUsage()
         self.status = config.HARNESS_STATUSES[0]
         # The Runner's tools by `<harness>.<function>`; empty while it is unreachable.
@@ -73,21 +73,6 @@ class HarnessCalls:
         if role == "check" and status == "ok":
             status = next((key for key in ("retry", "block") if key in answer["result"]), status)
         duration_ms = answer.get("duration_ms", round((time.monotonic() - started) * 1000))
-        error, output = answer.get("error"), answer.get("output", "")
-        self.record(harness, function, role, status, duration_ms, error, output, retries)
-        return answer
-
-    def record(
-        self,
-        harness: str,
-        function: str,
-        role: str,
-        status: str,
-        duration_ms: int,
-        error: str | None = None,
-        output: str = "",
-        retries: int = 0,
-    ) -> None:
         self.rows.append(
             {
                 "time": datetime.now(UTC).isoformat(),
@@ -99,10 +84,11 @@ class HarnessCalls:
                 "status": status,
                 "retries": retries,
                 "duration_ms": duration_ms,
-                "error": error,
-                "output": output,
+                "error": answer.get("error"),
+                "output": answer.get("output", ""),
             }
         )
+        return answer
 
     def skip(self, harness: str, what: str) -> None:
         """A failed `prepare` or `check`: its Harness is skipped, and the response says so."""

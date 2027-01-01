@@ -36,7 +36,6 @@ def platform_database(settings_configmap_env, tmp_path, monkeypatch):
     monkeypatch.setenv("S3_BUCKET", "platform")
     monkeypatch.setenv("MLFLOW_URL", "http://mlflow.test")
     monkeypatch.setenv("MLFLOW_BUCKET", "mlflow")
-    monkeypatch.setenv("PROXY_URL", "http://proxy.mlp.test:8010")
     monkeypatch.setenv("KUBEFLOW_URL", "http://ml-pipeline.test:8888")
     monkeypatch.setenv("KUBEFLOW_NAMESPACE", "kubeflow")
     monkeypatch.setenv("STAGES_IMAGE", "mlp-stages:real")
@@ -45,14 +44,11 @@ def platform_database(settings_configmap_env, tmp_path, monkeypatch):
     monkeypatch.setenv("MODEL_CACHE_PVC", "model-cache")
     monkeypatch.setenv("API_URL", "http://api.mlp.test:8000")
     monkeypatch.setenv("SANDBOX_URL", "http://sandbox.mlp.test:8090")
-    # Read by the built-in Harnesses, which the fake Runner loads in this process.
-    monkeypatch.setenv("SEARXNG_URL", "http://searxng.mlp.test:8080")
     monkeypatch.setenv("PLATFORM_NAMESPACE", "mlp")
     monkeypatch.setenv("DOMAIN", "platform.test")
     monkeypatch.setenv("VLLM_IMAGE", "vllm/vllm-openai:real")
     monkeypatch.setenv("MODEL_CACHE_HOST_PATH", "/var/lib/mlp/model-cache")
     monkeypatch.setenv("GPU_QUEUE", "gpu")
-    monkeypatch.setenv("SMOKE_TEST_GPU_QUEUE", "smoke-test")
     monkeypatch.setenv("GPU_REPORTER_PORT", "8020")
     # Tests reconcile by hand, so the background loop never races them.
     monkeypatch.setattr(config, "RECONCILE_INTERVAL", timedelta(days=1))
@@ -120,11 +116,6 @@ class FakeHuggingFace:
         self.searches.append((word, token))
         return self.search_results
 
-    def download_model(self, repo, commit, directory):
-        for path, content in self.files[repo].items():
-            (directory / path).parent.mkdir(parents=True, exist_ok=True)
-            (directory / path).write_bytes(content)
-
 
 @pytest.fixture
 def hugging_face(api):
@@ -147,8 +138,8 @@ class FakeObjectStore:
         self.parts = {}
         self.multipart_uploads = {}
 
-    def upload_file(self, path, key, bucket="platform"):
-        self.buckets[bucket][key] = path.read_bytes()
+    def upload_file(self, path, key):
+        self.objects[key] = path.read_bytes()
 
     def write(self, key, content, bucket="platform"):
         self.buckets[bucket][key] = content
@@ -216,7 +207,6 @@ class FakeModelRegistry:
 
     def __init__(self):
         self.versions = []
-        self.deleted_models = []
         # MLflow Run ID -> where its artifacts lie in the mlflow bucket.
         self.runs = {}
         # Experiment name -> Run name -> Run ID, and Run ID -> its logged metrics.
@@ -243,10 +233,6 @@ class FakeModelRegistry:
 
     def delete_model_version(self, name, version):
         self.versions = [v for v in self.versions if (v.name, v.version) != (name, version)]
-
-    def delete_registered_model(self, name):
-        self.versions = [v for v in self.versions if v.name != name]
-        self.deleted_models.append(name)
 
     # Experiments are known by their name.
     def experiment_id(self, name, create=True):
@@ -458,9 +444,7 @@ class FakeCluster:
         object_store_bucket="platform",
         api_url="http://api.mlp.test:8000",
         sandbox_url="http://sandbox.mlp.test:8090",
-        platform_namespace="mlp",
         gpu_queue="gpu",
-        smoke_test_gpu_queue="smoke-test",
     )
     endpoint_environment = EndpointEnvironment(
         namespace="mlp",
@@ -470,16 +454,12 @@ class FakeCluster:
         model_cache_host_path="/var/lib/mlp/model-cache",
         object_store_url="http://seaweedfs.test:8333",
         mlflow_url="http://mlflow.test",
-        proxy_url="http://proxy.mlp.test:8010",
         gpu_queue="gpu",
-        smoke_test_gpu_queue="smoke-test",
     )
 
     def __init__(self):
         self.secrets = {}
         self.secret_created = {}
-        # Harness name -> its Harness Secrets.
-        self.harness_secret_values = {}
         self.runs = {}
         self.terminated = []
         self.deleted_runs = []
@@ -494,17 +474,9 @@ class FakeCluster:
         self.logs = {}
         # Endpoint name -> its vLLM's `/metrics` text; any other Endpoint is unreachable.
         self.metrics = {}
-        self.chat_requests = []
-        self.routed_requests = []
-        # Endpoint name -> the Harnesses header its latest chat request carried, and the steps
-        # of its tool loop the Endpoint Proxy traces.
-        self.harness_headers = {}
-        self.trace_steps = {}
         # Each request sent to an Endpoint's Service directly, and what an Endpoint answers it.
         self.asked = []
         self.answers = {}
-        # Endpoint name -> the tags the Endpoint Proxy gives its Request Traces.
-        self.trace_tags = {}
         # Machine -> what its reporter answers, and the slices its pods hold.
         self.gpu_readings = {}
         self.gpu_slices = {}
@@ -514,15 +486,6 @@ class FakeCluster:
 
     def machine_gpu_slices(self):
         return self.gpu_slices
-
-    def harness_secrets(self, name):
-        return dict(self.harness_secret_values.get(name, {}))
-
-    def set_harness_secrets(self, name, values):
-        if values:
-            self.harness_secret_values[name] = dict(values)
-        else:
-            self.harness_secret_values.pop(name, None)
 
     def create_secret(self, name, values):
         self.secrets[name] = values
@@ -583,46 +546,10 @@ class FakeCluster:
         self.asked.append((name, request))
         return self.answers.get(name, CHAT_ANSWER)
 
-    # Through the Router, which sends it to the first allowed Endpoint that answers and records its
-    # decision in that Endpoint's trace.
-    def send_routed_chat_request(self, request):
-        self.routed_requests.append(request)
-        chosen = next(name for name in request["allowed_endpoints"] if name in self.metrics)
-        forwarded = {key: value for key, value in request.items() if key != "allowed_endpoints"}
-        trace_id = self.send_chat_request(chosen, forwarded, f"endpoint/{chosen}")
-        decision = {"mlflow.spanOutputs": {"chosen": chosen}}
-        self.model_registry.trace_info(trace_id)["tags"]["source"] = "router"
-        [trace] = self.model_registry.batch_get_traces([trace_id])
-        trace["spans"].append(span(config.ROUTER_DECISION_SPAN, decision))
-        return trace_id, chosen
-
-    # Through the Endpoint Proxy, which with vLLM records the request's trace in full.
-    def send_chat_request(self, name, request, experiment_id, harnesses=None):
-        if name not in self.metrics:
-            raise ConnectionError(f"endpoint-{name} timed out")
-        self.chat_requests.append((name, request, experiment_id))
-        self.harness_headers[name] = harnesses
-        trace_id = f"tr-{name}-{len(self.chat_requests)}"
-        sent = {"model": name, **request}
-        answer, tags = self.answers.get(name, CHAT_ANSWER), self.trace_tags.get(name)
-        record_request_trace(
-            self.model_registry,
-            experiment_id,
-            trace_id,
-            datetime.now(UTC),
-            0.5,
-            sent,
-            answer,
-            tags,
-            self.trace_steps.get(name),
-        )
-        return trace_id
-
 
 @pytest.fixture
-def cluster(api, model_registry):
+def cluster(api):
     api.app.state.cluster = FakeCluster()
-    api.app.state.cluster.model_registry = model_registry
     return api.app.state.cluster
 
 
@@ -630,7 +557,7 @@ class FakeRunner:
     """Loads Harness code in this process as the Runner's processes would, and records it."""
 
     def __init__(self):
-        # Harness name -> its code, secrets and version; and whether the Runner answers at all.
+        # Harness name -> its code and version; and whether the Runner answers at all.
         self.harnesses = {}
         self.reachable = True
 
@@ -638,7 +565,7 @@ class FakeRunner:
         self.refuse_unreachable()
         return {name: loaded["version"] for name, loaded in self.harnesses.items()}
 
-    def load(self, name, code, secrets, version):
+    def load(self, name, code, version):
         self.refuse_unreachable()
         namespace = {"__name__": "harness_code"}
         try:
@@ -649,10 +576,10 @@ class FakeRunner:
                 if callable(value) and getattr(value, "harness_role", None)
             ]
             if not functions:
-                raise ValueError("The file has no @prepare, @context, @tool or @check function")
+                raise ValueError("The file has no @prepare, @tool or @check function")
         except Exception as error:
             raise HarnessCodeError(harness_process.python_error(error)) from None
-        self.harnesses[name] = {"code": code, "secrets": secrets, "version": version}
+        self.harnesses[name] = {"code": code, "version": version}
         return functions
 
     def stop(self, name):

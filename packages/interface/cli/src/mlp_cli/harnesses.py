@@ -18,10 +18,6 @@ MaxRetriesOption = Annotated[int | None, typer.Option(help="`whole` checks: answ
 WindowSizeOption = Annotated[
     int | None, typer.Option(help="`stream` checks: characters per window")
 ]
-SecretOption = Annotated[
-    list[str] | None,
-    typer.Option("--secret", "-s", help="A Harness Secret as KEY=value; KEY= removes it"),
-]
 
 
 @app.callback(invoke_without_command=True)
@@ -49,7 +45,7 @@ def show(name: str) -> None:
     typer.echo(f"{found['name']}: {found['description']}")
     typer.echo(
         f"check mode {found['check_mode']}, max retries {found['max_retries']}, "
-        f"window size {found['window_size']}, secrets: {', '.join(found['secret_names']) or 'none'}"
+        f"window size {found['window_size']}"
     )
     for function in found["functions"]:
         typer.echo(f"@{function['role']} {function['name']}: {function['description']}")
@@ -64,12 +60,11 @@ def create(
     check_mode: CheckModeOption = None,
     max_retries: MaxRetriesOption = None,
     window_size: WindowSizeOption = None,
-    secret: SecretOption = None,
 ) -> None:
     """Create a Harness from a Python file; refused with the Python error if it doesn't load."""
     if file is None:
         raise typer.BadParameter("name the Harness's Python file", param_hint="--file")
-    settings = harness_settings(file, description, check_mode, max_retries, window_size, secret)
+    settings = harness_settings(file, description, check_mode, max_retries, window_size)
     with api_client() as client:
         exit_on_error(client.post(api_paths.HARNESSES, json={"name": name, **settings}))
     typer.echo(f"Created Harness {name}")
@@ -83,17 +78,16 @@ def update(
     check_mode: CheckModeOption = None,
     max_retries: MaxRetriesOption = None,
     window_size: WindowSizeOption = None,
-    secret: SecretOption = None,
 ) -> None:
     """Change the Harness; Endpoints use it from their next request."""
-    settings = harness_settings(file, description, check_mode, max_retries, window_size, secret)
+    settings = harness_settings(file, description, check_mode, max_retries, window_size)
     with api_client() as client:
         exit_on_error(client.put(api_paths.HARNESS.format(name=name), json=settings))
     typer.echo(f"Updated Harness {name}")
 
 
-def harness_settings(file, description, check_mode, max_retries, window_size, secret) -> dict:
-    """The settings given, the file's code, and each secret, None removing it."""
+def harness_settings(file, description, check_mode, max_retries, window_size) -> dict:
+    """The settings given and the file's code."""
     settings = {
         "code": file.read_text() if file else None,
         "description": description,
@@ -101,15 +95,7 @@ def harness_settings(file, description, check_mode, max_retries, window_size, se
         "max_retries": max_retries,
         "window_size": window_size,
     }
-    secrets = {}
-    for pair in secret or []:
-        key, separator, value = pair.partition("=")
-        if not separator:
-            raise typer.BadParameter(f"{pair} is not KEY=value", param_hint="--secret")
-        secrets[key] = value or None
-    return {key: value for key, value in settings.items() if value is not None} | {
-        "secrets": secrets
-    }
+    return {key: value for key, value in settings.items() if value is not None}
 
 
 @app.command()

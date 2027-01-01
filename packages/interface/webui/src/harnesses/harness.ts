@@ -26,7 +26,6 @@ export type Harness = {
   window_size: number;
   code: string;
   functions: HarnessFunction[];
-  secret_names: string[];
   built_in: boolean;
   endpoints: string[];
   overview?: HarnessOverview;
@@ -37,7 +36,7 @@ export type FailedCall = {
   time: string;
   endpoint: string;
   trace_id: string | null;
-  role: Role | "subagent";
+  role: Role;
   function: string;
   duration_ms: number;
   error: string | null;

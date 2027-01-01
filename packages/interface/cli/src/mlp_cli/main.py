@@ -4,7 +4,6 @@ import typer
 
 from mlp_cli import cache, datasets, endpoints, harnesses, models, pipelines, router
 from mlp_cli.api import api_client, save_token
-from mlp_cli.smoke_test import smoke_test
 from mlp_core import api_paths
 
 app = typer.Typer(no_args_is_help=True)
@@ -25,7 +24,6 @@ for command in (
     pipelines.delete,
 ):
     app.command()(command)
-app.command("smoke-test")(smoke_test)
 
 
 @app.callback()

@@ -127,8 +127,6 @@ export default function HarnessPage() {
                 ? `whole answer, up to ${found.max_retries} retries`
                 : `stream, windows of ${found.window_size} characters`}
             </dd>
-            <dt>Secrets</dt>
-            <dd>{found.secret_names.join(", ") || "none"}</dd>
             <dt>Used by</dt>
             <dd>
               {found.endpoints.map((endpoint) => (
@@ -215,7 +213,7 @@ function FailedCalls({ calls }: { calls?: FailedCall[] }) {
   );
 }
 
-/** The settings, the code and write-only secrets; a save the Runner refuses shows why in place. */
+/** The settings and the code; a save the Runner refuses shows why in place. */
 function HarnessEditor({
   harness,
   onSaved,
@@ -232,16 +230,12 @@ function HarnessEditor({
     window_size: String(harness.window_size),
   });
   const [code, setCode] = useState(harness.code);
-  // Secret name -> its new value; null removes it. Stored values are never shown.
-  const [secrets, setSecrets] = useState<Record<string, string | null>>({});
-  const [newSecret, setNewSecret] = useState({ name: "", value: "" });
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
   async function save() {
     setBusy(true);
     setError(undefined);
-    const added = newSecret.name ? { [newSecret.name]: newSecret.value } : {};
     try {
       await callApi(
         harnessByName(harness.name),
@@ -250,7 +244,6 @@ function HarnessEditor({
           max_retries: Number(settings.max_retries),
           window_size: Number(settings.window_size),
           code,
-          secrets: { ...secrets, ...added },
         },
         "PUT",
       );
@@ -263,9 +256,6 @@ function HarnessEditor({
 
   const set = (key: keyof typeof settings) => (value: string) =>
     setSettings({ ...settings, [key]: value });
-  const kept = [...harness.secret_names, ...Object.keys(secrets)].filter(
-    (name, index, names) => names.indexOf(name) === index && secrets[name] !== null,
-  );
   return (
     <form
       className="card serve-form"
@@ -340,41 +330,6 @@ function HarnessEditor({
             {error}
           </pre>
         )}
-      </div>
-
-      <div className="field">
-        <span className="field-label">Secrets, handed to the code as environment variables</span>
-        <ul className="secret-list">
-          {kept.map((name) => (
-            <li key={name}>
-              <code>{name}</code>
-              {secrets[name] ? <span className="muted"> new value</span> : null}
-              <button
-                type="button"
-                className="button ghost small"
-                onClick={() => setSecrets({ ...secrets, [name]: null })}
-              >
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
-        <div className="secret-row">
-          <input
-            aria-label="Secret name"
-            placeholder="NAME"
-            value={newSecret.name}
-            onChange={(event) => setNewSecret({ ...newSecret, name: event.target.value })}
-          />
-          <input
-            aria-label="Secret value"
-            type="password"
-            placeholder="value"
-            autoComplete="off"
-            value={newSecret.value}
-            onChange={(event) => setNewSecret({ ...newSecret, value: event.target.value })}
-          />
-        </div>
       </div>
 
       <div className="serve-actions">

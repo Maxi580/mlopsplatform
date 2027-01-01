@@ -2,7 +2,6 @@ from mlp_api.datasets.pipeline_output import find_distillation_dataset
 from mlp_api.pipelines.compiler import Resume
 from mlp_api.pipelines.lifecycle import find_pipeline
 from mlp_core import config
-from mlp_core.endpoint_spec import without_stored_quantization
 from mlp_core.gpu_share import pipeline_gpu_shares
 from mlp_core.pipeline_request.references import checkpoint_prefix, model_reference
 from mlp_core.pipeline_request.schema import PipelineRequest
@@ -12,12 +11,10 @@ def plan_resume(state, pipeline_id: int) -> Resume:
     """What a Pipeline resuming this one reuses; LookupError if unknown, ValueError if it can't."""
     # 1. A failed or cancelled Pipeline, and what it reused itself if it was a resume too.
     row = find_pipeline(state.engine, pipeline_id)
-    if row.cases is not None:
-        raise ValueError(f"Smoke Test {row.name} can't be resumed; start a new one")
     if row.status not in config.RESUMABLE_STATUSES:
         raise ValueError(f"Pipeline {pipeline_id} is {row.status}; only failed or cancelled resume")
     earlier = Resume(**(row.resume or {}))
-    request = PipelineRequest.model_validate(without_stored_quantization(row.request))
+    request = PipelineRequest.model_validate(row.request)
 
     # 2. The Model Versions of the Phases finished so far, by this Pipeline or the ones before it,
     # unless deleted since.

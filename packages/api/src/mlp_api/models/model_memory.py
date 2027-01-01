@@ -18,11 +18,7 @@ def find_model_memory(
     object_store: ObjectStore,
 ) -> ModelMemory:
     """The pinned model's weights' size and length limit, each None if its files don't say."""
-    # 1. Only a Base Model or Model Version has files; a running Endpoint holds its own share.
-    if not model.startswith(("hf:", "model:")):
-        return ModelMemory(None, None)
-
-    # 2. An Adapter is its base plus its own file.
+    # 1. An Adapter is its base plus its own file.
     if model.startswith("model:"):
         found = find_referenced_model_version(model_registry, model)
         if found.tags.get("weights") == "adapter":
@@ -35,7 +31,7 @@ def find_model_memory(
                 return base
             return replace(base, weights_bytes=base.weights_bytes + size)
 
-    # 3. The size of the weights, and the limit in the config.json.
+    # 2. The size of the weights, and the limit in the config.json.
     read = model_file_reader(model, token, hugging_face, model_registry, object_store)
     weights_bytes = weights_size(model, read, token, hugging_face, model_registry, object_store)
     return ModelMemory(weights_bytes, length_limit_in(read("config.json")))

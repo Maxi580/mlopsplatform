@@ -2,10 +2,8 @@ import json
 import re
 
 import pytest
-from sqlalchemy import update
 
 from mlp_api.endpoints.lifecycle import reconcile_endpoints
-from mlp_api.endpoints.table import endpoint
 from mlp_api.models.mlflow import ModelVersion
 from mlp_api.pipelines.hugging_face import HubModel
 from mlp_core import api_paths, config
@@ -459,21 +457,6 @@ def test_a_restart_brings_back_the_same_endpoint(logged_in_api, qwen_on_the_hub,
     _, route = cluster.endpoints["chat"]["route"]["spec"]["routes"]
     assert f"PathPrefix(`/serving/{uuid}/`)" in route["match"]
     assert [e["status"] for e in endpoints(logged_in_api)] == ["pending"]
-
-
-def test_an_endpoint_stored_with_quantization_restarts_without_it(
-    logged_in_api, qwen_on_the_hub, cluster
-):
-    started = start(logged_in_api).json()
-    stop(logged_in_api)
-    stored = {**started["spec"], "quantization": "bitsandbytes"}
-    with logged_in_api.app.state.engine.begin() as connection:
-        connection.execute(update(endpoint).values(spec=stored))
-
-    response = restart(logged_in_api)
-
-    assert response.status_code == 200, response.text
-    assert "--quantization" not in vllm_args(cluster)
 
 
 def test_a_failed_endpoint_whose_model_is_gone_keeps_its_deployment(

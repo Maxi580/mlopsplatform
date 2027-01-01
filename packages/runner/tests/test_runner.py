@@ -48,6 +48,7 @@ def runner(settings_configmap_env, monkeypatch):
     """Runs a scenario against the Runner's routes and MCP server, in one event loop."""
     monkeypatch.setenv("runner_processes_per_harness", "2")
     monkeypatch.setenv("harness_tool_timeout_seconds", "1")
+    monkeypatch.setenv("SANDBOX_URL", "http://sandbox.test")
     server.settings.cache_clear()
     # Windows has no prlimit, and Python there needs SYSTEMROOT; on Linux, as in the cluster,
     # processes start as they do there.
@@ -78,9 +79,8 @@ def runner(settings_configmap_env, monkeypatch):
     return run
 
 
-async def load(routes, name, code=CALCULATOR, secrets=None, version="1"):
-    body = {"code": code, "secrets": secrets or {}, "version": version}
-    return await routes.put(f"/harnesses/{name}", json=body)
+async def load(routes, name, code=CALCULATOR, version="1"):
+    return await routes.put(f"/harnesses/{name}", json={"code": code, "version": version})
 
 
 async def call(mcp, name, arguments):
@@ -146,51 +146,11 @@ def test_a_raising_call_answers_its_error_and_the_harness_keeps_serving(runner):
     assert after["result"] == 2
 
 
-CONTEXT = """
-from harness import context
-
-
-@context
-def last_two(messages):
-    \"\"\"Keeps the newest two messages.\"\"\"
-    return messages[-2:]
-
-
-@context
-def broken(messages):
-    return "not messages"
-"""
-
-
-def test_a_context_function_gets_the_messages_and_answers_the_ones_the_model_sees(runner):
-    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]
-    longer = [{"role": "user", "content": "x"}, *messages]
-
-    async def scenario(routes, mcp):
-        loaded = await load(routes, "trim", CONTEXT)
-        return (
-            loaded.json()["functions"],
-            (await mcp.list_tools()).tools,
-            await call(mcp, "trim.last_two", {"messages": longer}),
-            await call(mcp, "trim.broken", {"messages": messages}),
-        )
-
-    functions, tools, trimmed, broken = runner(scenario)
-
-    roles = [(function["name"], function["role"]) for function in functions]
-    assert roles == [("last_two", "context"), ("broken", "context")]
-    offered = next(tool for tool in tools if tool.name == "trim.last_two")
-    assert offered.meta == {"role": "context"}
-    assert offered.input_schema["properties"]["messages"]["type"] == "array"
-    assert trimmed["result"] == messages
-    assert "@context returned str, not the list of messages" in broken["error"]
-
-
 @pytest.mark.parametrize(
     ("code", "error"),
     [
         ("import not_a_module", "ModuleNotFoundError"),
-        ("def nothing(): pass", "no @prepare, @context, @tool or @check function"),
+        ("def nothing(): pass", "no @prepare, @tool or @check function"),
         (CALCULATOR.replace("        b: The second number.\n", ""), "documents no b"),
     ],
 )
@@ -252,25 +212,6 @@ def test_calls_run_at_once_on_the_harness_processes(runner):
         return time.monotonic() - started
 
     assert runner(scenario) < 0.9
-
-
-def test_harness_secrets_reach_its_processes_as_environment_variables(runner):
-    code = '''
-import os
-from harness import tool
-
-
-@tool
-def token() -> str:
-    """The token."""
-    return os.environ["API_TOKEN"]
-'''
-
-    async def scenario(routes, mcp):
-        await load(routes, "secretive", code, {"API_TOKEN": "s3cret"})
-        return await call(mcp, "secretive.token", {})
-
-    assert runner(scenario)["result"] == "s3cret"
 
 
 def test_a_stopped_harness_is_no_longer_offered(runner):

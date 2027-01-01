@@ -19,7 +19,6 @@ const WEATHER: Harness = {
     },
     { name: "short", role: "check", description: "" },
   ],
-  secret_names: ["API_TOKEN"],
   built_in: false,
   endpoints: ["chat"],
   overview: { calls: 4, success_share: 0.75, failures: 1, median_duration_ms: 120 },
@@ -142,14 +141,10 @@ test("a save the Runner refuses shows the Python error in place", async () => {
 
   await user.click(await screen.findByRole("button", { name: /Edit/ }));
   await user.selectOptions(screen.getByRole("combobox", { name: "Check mode" }), "stream");
-  await user.type(screen.getByRole("textbox", { name: "Secret name" }), "NEW_TOKEN");
-  await user.type(screen.getByLabelText("Secret value"), "s3cret");
-  await user.click(screen.getByRole("button", { name: /Remove/ }));
   await user.click(screen.getByRole("button", { name: /Save/ }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("SyntaxError: invalid syntax");
   const saved = calls.find((call) => call.route === "PUT /harnesses/weather")?.body;
   expect(saved.check_mode).toBe("stream");
-  expect(saved.secrets).toEqual({ API_TOKEN: null, NEW_TOKEN: "s3cret" });
   expect(screen.getByRole("spinbutton", { name: "Window size (characters)" })).toBeInTheDocument();
 });

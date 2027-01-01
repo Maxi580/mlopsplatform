@@ -20,9 +20,9 @@ class Runner:
         """Each loaded Harness's version."""
         return self.send("GET", "").json()
 
-    def load(self, name: str, code: str, secrets: dict[str, str], version: str) -> list[dict]:
+    def load(self, name: str, code: str, version: str) -> list[dict]:
         """The Harness's functions once loaded; HarnessCodeError if its code doesn't load."""
-        body = {"code": code, "secrets": secrets, "version": version}
+        body = {"code": code, "version": version}
         return self.send("PUT", f"/{name}", json=body).json()["functions"]
 
     def stop(self, name: str) -> None:

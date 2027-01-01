@@ -1,9 +1,7 @@
 import json
 
 import pytest
-from sqlalchemy import update
 
-from mlp_api.endpoints.table import endpoint
 from mlp_api.pipelines.hugging_face import HubModel
 from mlp_core import api_paths, config
 
@@ -228,24 +226,6 @@ def test_the_preview_refuses_what_a_start_would(logged_in_api, llama, cluster):
 
     assert above.status_code == 422
     assert unknown.status_code == 422
-
-
-def test_an_endpoint_stored_before_calculated_shares_shows_the_then_default(
-    logged_in_api, llama, cluster
-):
-    # As a row from before: the default left out, and no `max_model_len`.
-    start(logged_in_api, PINNED_LLAMA)
-    assert listed(logged_in_api)["spec"]["gpu_memory_utilization"] == 0.3
-    with logged_in_api.app.state.engine.begin() as connection:
-        connection.execute(update(endpoint).values(spec={"model": PINNED_LLAMA}))
-    stop(logged_in_api)
-    with_gpu(cluster, 24)
-
-    assert restart(logged_in_api).status_code == 200
-
-    assert share_of(logged_in_api) == 0.3
-    assert contains(vllm_args(cluster), ["--gpu-memory-utilization", "0.3"])
-    assert not contains(vllm_args(cluster), ["--max-model-len", "8192"])
 
 
 @pytest.fixture

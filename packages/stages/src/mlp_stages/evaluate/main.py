@@ -12,7 +12,7 @@ from mlp_stages.evaluate.performance import measure_performance
 from mlp_stages.served_model import served_model
 
 
-def evaluate(pipeline_id: str, request: str, endpoint_url: str) -> None:
+def evaluate(pipeline_id: str, request: str) -> None:
     """Runs each benchmark, and any performance run, and logs its metrics or NA into the Run."""
     # 1. The `evaluate` block of the resolved request the compiler passed in.
     resolved = PipelineRequest.model_validate_json(request)
@@ -24,22 +24,24 @@ def evaluate(pipeline_id: str, request: str, endpoint_url: str) -> None:
     client = mlflow.MlflowClient()
 
     with tempfile.TemporaryDirectory() as scratch:
-        # 2. The model behind an OpenAI-compatible URL: its Endpoint's, or a vLLM started here.
-        served = served_model(model, evaluate.serving, resolved.name, endpoint_url, Path(scratch))
-        with served as (url, served_name, loaded):
+        # 2. The model on a vLLM started here, under the Pipeline's name.
+        url = config.LOCAL_VLLM_URL
+        with served_model(model, evaluate.serving, resolved.name, Path(scratch)) as loaded:
             # Tells Runs apart that differ only by a `tool_parser` override.
             if evaluate.serving and evaluate.serving.tool_parser:
                 client.set_tag(run_id, "tool_parser", evaluate.serving.tool_parser)
 
             # 3. Each benchmark in its own harness process, so a failing one fails alone.
             for benchmark in evaluate.benchmarks:
-                metrics = run_benchmark(benchmark, url, served_name, evaluate.limit, Path(scratch))
+                metrics = run_benchmark(
+                    benchmark, url, resolved.name, evaluate.limit, Path(scratch)
+                )
                 log_metrics(client, run_id, mlflow_key(benchmark), metrics)
 
             # 4. Serving performance, only when asked for, as it takes a while.
             if evaluate.performance:
                 metrics = measure_performance(
-                    evaluate.performance, url, served_name, loaded, Path(scratch)
+                    evaluate.performance, url, resolved.name, loaded, Path(scratch)
                 )
                 log_metrics(client, run_id, config.PERFORMANCE_TOOL, metrics)
 

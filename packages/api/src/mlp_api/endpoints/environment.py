@@ -1,6 +1,8 @@
 import os
 from dataclasses import dataclass
 
+from mlp_core import config
+
 
 @dataclass(frozen=True)
 class EndpointEnvironment:
@@ -13,11 +15,8 @@ class EndpointEnvironment:
     model_cache_host_path: str
     object_store_url: str
     mlflow_url: str
-    # Where the API reaches the Endpoint Proxy inside the cluster, as the Smoke Test does.
-    proxy_url: str
-    # The Kueue LocalQueue an Endpoint waits in for its GPUs, and the one a Smoke Test's wait in.
+    # The Kueue LocalQueue an Endpoint waits in for its GPUs.
     gpu_queue: str
-    smoke_test_gpu_queue: str
 
     @classmethod
     def from_environment(cls) -> "EndpointEnvironment":
@@ -29,7 +28,13 @@ class EndpointEnvironment:
             model_cache_host_path=os.environ["MODEL_CACHE_HOST_PATH"],
             object_store_url=os.environ["S3_ENDPOINT_URL"],
             mlflow_url=os.environ["MLFLOW_URL"],
-            proxy_url=os.environ["PROXY_URL"],
             gpu_queue=os.environ["GPU_QUEUE"],
-            smoke_test_gpu_queue=os.environ["SMOKE_TEST_GPU_QUEUE"],
         )
+
+
+def endpoint_service_url(name: str, namespace: str) -> str:
+    """Where the API and the Endpoint Proxy reach the Endpoint's vLLM inside the cluster."""
+    object_name = config.ENDPOINT_OBJECT_NAME.format(name=name)
+    return config.ENDPOINT_SERVICE_URL.format(
+        object_name=object_name, namespace=namespace, port=config.VLLM_PORT
+    )

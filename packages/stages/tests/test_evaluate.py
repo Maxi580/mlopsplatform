@@ -172,11 +172,10 @@ def step(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "stdout", sys.stdout)
     monkeypatch.setattr(sys, "stderr", sys.stderr)
 
-    def run(model, benchmarks=("lm_eval:gsm8k",), endpoint_url="", **evaluate):
+    def run(model, benchmarks=("lm_eval:gsm8k",), **evaluate):
         evaluate = {"model": model, "benchmarks": list(benchmarks), **evaluate}
         request = {"name": "qwen-sft", "evaluate": evaluate}
         monkeypatch.setattr(sys, "argv", ["mlp-stage", "evaluate", "7", json.dumps(request)])
-        sys.argv += [endpoint_url]
         main()
 
     fakes.run = run
@@ -227,14 +226,6 @@ def test_the_limit_caps_the_samples_per_task(step):
     step.run(BASE_MODEL, limit=5)
 
     assert option(step.harnesses.commands[0], "--limit") == "5"
-
-
-def test_an_endpoint_is_evaluated_through_its_service_without_a_vllm_of_its_own(step):
-    step.run("endpoint:chat", endpoint_url="http://endpoint-chat.mlp.svc:8000")
-
-    assert step.vllm.commands == []
-    model_args = option(step.harnesses.commands[0], "--model_args")
-    assert "model=chat,base_url=http://endpoint-chat.mlp.svc:8000/v1/completions" in model_args
 
 
 @pytest.fixture

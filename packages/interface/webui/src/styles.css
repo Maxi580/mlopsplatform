@@ -1649,11 +1649,6 @@ td:has(> .judging-form) {
   color: var(--info);
 }
 
-.role-context {
-  background: var(--warning-soft);
-  color: var(--warning);
-}
-
 .role-tool {
   background: var(--accent-soft);
   color: var(--accent);
@@ -1791,14 +1786,6 @@ td:has(> .judging-form) {
   margin: 0;
 }
 
-.secret-list {
-  margin: 0 0 8px;
-  padding: 0;
-  list-style: none;
-}
-
-.secret-list li,
-.secret-row,
 .harness-add {
   display: flex;
   align-items: center;

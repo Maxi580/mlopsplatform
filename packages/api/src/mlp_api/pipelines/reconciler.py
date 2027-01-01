@@ -14,9 +14,6 @@ from mlp_api.pipelines.failure import failure_reason
 from mlp_api.pipelines.lifecycle import pipeline, pipeline_secret_name, set_pipeline, unfinished
 from mlp_api.pipelines.mlflow_run import log_pipeline_request
 from mlp_api.router.lifecycle import reconcile_router
-from mlp_api.smoke_tests.cases import case_results, has_pending_serving_cases
-from mlp_api.smoke_tests.lifecycle import clean_up_smoke_tests
-from mlp_api.smoke_tests.serving_cases import run_serving_cases
 from mlp_core import config
 
 logger = logging.getLogger(__name__)
@@ -32,7 +29,7 @@ def reconcile_forever(state, stop: threading.Event) -> None:
 
 
 def reconcile_once(state) -> None:
-    """One round: Pipelines, Endpoints and the Runner follow their state; Smoke Tests go on."""
+    """One round: Pipelines, Endpoints and the Runner follow their state."""
     now = datetime.now(UTC)
     reconcile_pipelines(state)
     reconcile_endpoints(state)
@@ -52,14 +49,12 @@ def reconcile_once(state) -> None:
         load_harnesses_into_runner(state)
     except Exception:
         logger.exception("Loading Harnesses into the Runner failed")
-    run_serving_cases(state)
-    clean_up_smoke_tests(state)
 
 
 def reconcile_pipelines(state) -> None:
-    """Copies Kubeflow run and step states into the Pipelines and deletes unneeded Secrets."""
+    """Copies Kubeflow run states into the Pipelines and deletes unneeded Secrets."""
     engine, cluster = state.engine, state.cluster
-    # 1. The status of every unfinished Pipeline, and a Smoke Test's case results, from its run.
+    # 1. The status of every unfinished Pipeline, from its run.
     for row in unfinished_pipelines(engine):
         if row.kubeflow_run_id is None:
             continue
@@ -79,17 +74,12 @@ def reconcile_pipelines(state) -> None:
 
 
 def reconcile_pipeline(state, row) -> None:
-    """Copies the Pipeline's Kubeflow run state, and a Smoke Test's case results, into its row."""
+    """Copies the Pipeline's Kubeflow run state into its row."""
     engine, cluster = state.engine, state.cluster
     run = cluster.find_run(row.kubeflow_run_id)
     status = "failed" if run is None else config.PIPELINE_STATUSES.get(run.state, "pending")
     finished = status in config.FINISHED_STATUSES
-    # A Smoke Test runs on while its serving cases' Endpoints, outside the run, have no result.
-    if finished and row.cases is not None and has_pending_serving_cases(row.cases):
-        status, finished = "running", False
     values = {"status": status}
-    if row.cases is not None:
-        values["cases"] = case_results(row.cases, run, finished)
     # The request goes to the MLflow Run when KFP first reports it, retried while unfinished.
     url = run and run.mlflow_run_url
     first_seen = url and row.mlflow_run_url is None

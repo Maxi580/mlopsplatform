@@ -126,11 +126,11 @@ def step(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "stdout", sys.stdout)
     monkeypatch.setattr(sys, "stderr", sys.stderr)
 
-    def run(teacher=BASE_MODEL, teacher_url="", **distill):
+    def run(teacher=BASE_MODEL, **distill):
         distill = {"dataset": "dataset:prompts@1", "teacher": teacher, **distill}
         request = {"name": "qwen-distill", "distill": distill}
         monkeypatch.setattr(sys, "argv", ["mlp-stage", "distill", "7", json.dumps(request)])
-        sys.argv += [teacher_url, str(output)]
+        sys.argv.append(str(output))
         main()
 
     fakes.run = run
@@ -271,17 +271,3 @@ def test_an_api_teacher_gets_the_key_which_never_shows(step, monkeypatch, capsys
     assert TEACHER_API_KEY not in printed.out + printed.err
     assert "401" in printed.out
     assert TEACHER_API_KEY not in json.dumps(step.mlflow.artifacts)
-
-
-def test_an_endpoint_teaches_through_its_service(step):
-    step.prompts = ["Hi"]
-    step.teacher.replies = {"Hi": text("Hello.")}
-
-    step.run(teacher="endpoint:chat", teacher_url="http://endpoint-chat.mlp.svc:8000")
-
-    assert step.vllm.commands == []
-    assert (
-        str(step.teacher.requests[0].url) == "http://endpoint-chat.mlp.svc:8000/v1/chat/completions"
-    )
-    assert asked(step.teacher)[0]["model"] == "chat"
-    assert "authorization" not in step.teacher.requests[0].headers

@@ -65,10 +65,6 @@ class MLflow:
         )
         response.raise_for_status()
 
-    def delete_registered_model(self, name: str) -> None:
-        response = self.client.request("DELETE", "/registered-models/delete", json={"name": name})
-        response.raise_for_status()
-
     def experiment_id(self, name: str, create: bool = True) -> str | None:
         """The experiment's ID, created if missing; with `create` off, None if missing."""
         response = self.client.get("/experiments/get-by-name", params={"experiment_name": name})

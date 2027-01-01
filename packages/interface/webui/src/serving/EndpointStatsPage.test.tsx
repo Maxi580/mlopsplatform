@@ -335,14 +335,14 @@ test("an Endpoint's page shows the tools it offers, how to call it, and changes 
     functions: [{ name: "run_python", role: "tool", description: "Runs Python code." }],
     endpoints: ["chat"],
   };
-  const search = { ...python, name: "web-search", description: "Searches the web.", functions: [] };
+  const lookup = { ...python, name: "lookup", description: "Looks up orders.", functions: [] };
   const calls = fakeApi({
     ...routes,
     "GET /endpoints": [200, [chat]],
-    "GET /harnesses": [200, [python, search]],
+    "GET /harnesses": [200, [python, lookup]],
     "PUT /endpoints/chat/harnesses": [
       422,
-      { detail: "Harness web-search and python both offer a tool x" },
+      { detail: "Harness lookup and python both offer a tool x" },
     ],
   });
   renderApp("/serving/chat");
@@ -353,13 +353,13 @@ test("an Endpoint's page shows the tools it offers, how to call it, and changes 
   expect(await within(panel).findByText("run_python")).toBeInTheDocument();
   expect(within(panel).getByText("Runs Python code.", { exact: false })).toBeInTheDocument();
   expect(within(panel).getAllByText(/get_time/).length).toBeGreaterThan(0);
-  await user.selectOptions(screen.getByRole("combobox", { name: "Harness to add" }), "web-search");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Harness to add" }), "lookup");
   await user.click(screen.getByRole("button", { name: /^Add/ }));
   await user.click(screen.getByRole("button", { name: /^Save/ }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("both offer a tool x");
   const sent = calls.find((call) => call.route === "PUT /endpoints/chat/harnesses")?.body;
-  expect(sent.harnesses).toEqual(["python", "web-search"]);
+  expect(sent.harnesses).toEqual(["python", "lookup"]);
   expect(sent.system_prompt).toBe("Be brief.");
   expect(sent.harness_limits.model_calls).toBe(150);
 });

@@ -54,9 +54,8 @@ export default function HarnessSection({
       <legend>Harnesses</legend>
       <p className="muted">
         What runs around the model on every chat and completion request, in this order: each{" "}
-        <code>@prepare</code>, the model with every <code>@tool</code> and each{" "}
-        <code>@context</code> before every model call, then each <code>@check</code> on the final
-        answer.
+        <code>@prepare</code>, the model with every <code>@tool</code>, then each{" "}
+        <code>@check</code> on the final answer.
       </p>
       {error && (
         <p className="banner danger" role="alert">
@@ -156,7 +155,7 @@ export default function HarnessSection({
             </span>
             <input
               type="number"
-              min={key === "subagent_depth" ? 0 : 1}
+              min={1}
               value={
                 value.harness_limits[key] ??
                 HARNESS_LIMIT_DEFAULTS[key as keyof typeof HARNESS_LIMITS]

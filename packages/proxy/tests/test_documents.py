@@ -6,7 +6,7 @@ import pytest
 from mlp_core import config
 from mlp_proxy import documents, harnessed_answer
 
-from .test_harnesses import SUBAGENT, chat, finished, harness, routed
+from .test_harnesses import chat, finished, routed
 from .test_proxy import CHAT
 
 HANDBOOK = "--- page 1 ---\nWelcome\n--- page 2 ---\nThe code word is PELICAN.\nBye"
@@ -129,25 +129,6 @@ def test_the_file_tools_cap_what_they_return(proxy, api, model, monkeypatch):
     )
     assert tool_result(model.requests[4]).startswith("error: invalid pattern")
     assert tool_result(model.requests[5]).startswith("error: no Document missing.md")
-
-
-def test_subagents_get_the_file_tools_too(proxy, api, model, runner):
-    api.max_model_len = 20
-    runner.add(
-        "subagents.spawn_subagent",
-        lambda task, role: {"result": {"system_prompt": "You research.", "task": task}},
-        SUBAGENT,
-    )
-    model.replies = [
-        {"tool_calls": [("spawn_subagent", {"task": "Find the code word.", "role": "researcher"})]},
-        {"content": "PELICAN"},
-        {"content": "PELICAN"},
-    ]
-
-    chat(proxy, routed(harness("subagents", {"spawn_subagent": "tool"}), documents_version="v1"))
-
-    offered = {tool["function"]["name"] for tool in model.requests[1]["tools"]}
-    assert {"grep_documents", "read_document", "list_documents"} <= offered
 
 
 PASSAGES = [

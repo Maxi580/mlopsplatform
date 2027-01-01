@@ -651,7 +651,6 @@ JUDGE_SYSTEM_PROMPT = (
 # fitting running Endpoint; Traefik strips `/router` before the Endpoint Proxy. Clients name the
 # model `auto`.
 ROUTER_URL = "https://{domain}/router/v1"
-AUTO_MODEL = "auto"
 # The Decision Model the API hosts, run like the Judge under a name users can't take; it has no
 # route and is never a candidate. By default this Base Model.
 DECISION_MODEL_ENDPOINT_NAME = "decision-model"
@@ -1020,333 +1019,6 @@ UNSAFE_WEIGHT_SUFFIXES = (".bin", ".pt", ".pth", ".ckpt", ".pkl", ".h5", ".msgpa
 # Besides tokenizer_config.json, an uploaded model needs one of these for its vocabulary.
 TOKENIZER_FILES = ("tokenizer.json", "tokenizer.model", "vocab.json")
 
-# Smoke Test
-# A strftime pattern; the name prefixes every Dataset and Registered Model a Smoke Test creates.
-SMOKE_TEST_NAME = "smoketest-%y%m%d-%H%M%S"
-SMOKE_TEST_BASE_MODEL = "hf:Qwen/Qwen2.5-0.5B-Instruct"
-# A tiny full-weight model, uploaded the normal way by each Smoke Test and finetuned from.
-SMOKE_TEST_UPLOADED_MODEL = "hf:trl-internal-testing/tiny-Qwen2ForCausalLM-2.5"
-# The case that finetunes from it.
-SMOKE_TEST_UPLOADED_MODEL_CASE = "uploaded-model"
-# The Phases and backend of the cases that train once: from the tiny model, and on `@distill`. A
-# Phase names its algorithm and method, and may add an `output` and `lora` settings.
-SMOKE_TEST_TRAINING = (({"algorithm": "sft", "method": "lora"},), "hf")
-# Trains an `sft` Phase, then a `dpo` Phase that continues its Adapter.
-SMOKE_TEST_CHAIN_CASE = "sft-dpo-chain"
-SMOKE_TEST_CHAIN = (
-    ({"algorithm": "sft", "method": "lora"}, {"algorithm": "dpo", "method": "lora"}),
-    "hf",
-)
-# The weight method cases: an rsLoRA Adapter, a QLoRA and a DoRA Adapter each merged into full
-# weights, a `full` Phase that merges the Adapter of the Phase before it first, and an Adapter
-# Unsloth merges.
-SMOKE_TEST_MERGED_CASE = "sft-qlora-merged-hf"
-SMOKE_TEST_WEIGHT_CASES = {
-    "sft-rslora-hf": (
-        ({"algorithm": "sft", "method": "lora", "lora": {"use_rslora": True}},),
-        "hf",
-    ),
-    SMOKE_TEST_MERGED_CASE: (({"algorithm": "sft", "method": "qlora", "output": "merged"},), "hf"),
-    "sft-dora-merged-hf": (
-        ({"algorithm": "sft", "method": "lora", "output": "merged", "lora": {"use_dora": True}},),
-        "hf",
-    ),
-    "sft-lora-dpo-full-hf": (
-        ({"algorithm": "sft", "method": "lora"}, {"algorithm": "dpo", "method": "full"}),
-        "hf",
-    ),
-    "sft-lora-merged-unsloth": (
-        ({"algorithm": "sft", "method": "lora", "output": "merged"},),
-        "unsloth",
-    ),
-}
-# With `sft` and `lora` chosen, one case per backend trains it with assistant-only loss, named
-# `sft-assistant-only-<backend>`; the Base Model's template is one TRL marks itself.
-SMOKE_TEST_ASSISTANT_ONLY_PHASE = {
-    "algorithm": "sft",
-    "method": "lora",
-    "settings": {"assistant_only_loss": True},
-}
-# Trains SMOKE_TEST_TRAINING in a step that stops after its first Checkpoint, as a cancel would,
-# then in a step that continues from that Checkpoint.
-SMOKE_TEST_RESUME_CASE = "resume"
-# Runs right after `fetch`: a Pipeline step sends snippets to the Sandbox and checks its limits.
-SMOKE_TEST_SANDBOX_CASE = "sandbox"
-# Quantize case -> its scheme. One case per scheme quantizes the Base Model, calibrating briefly
-# on the bundled `calibration` rows where the scheme needs data; the Adapter case quantizes the
-# Adapter of the first finetune case that keeps one, merged into its base first.
-SMOKE_TEST_QUANTIZE_ADAPTER_CASE = "quantize-adapter"
-SMOKE_TEST_QUANTIZE_CASES = {
-    **{f"quantize-{scheme}": scheme for scheme in QUANTIZATION_SCHEMES},
-    SMOKE_TEST_QUANTIZE_ADAPTER_CASE: "fp8-dynamic",
-}
-SMOKE_TEST_CALIBRATION = {"samples": 16, "max_length": 256}
-# Speculate case -> its Speculator type, each trained briefly for the Base Model on the bundled
-# `sft` conversations.
-SMOKE_TEST_SPECULATE_CASES = {f"speculate-{speculator}": speculator for speculator in SPECULATORS}
-SMOKE_TEST_SPECULATE_SETTINGS = {
-    "samples": 16,
-    "seq_length": 256,
-    "epochs": 1,
-    "draft_vocab_size": 1024,
-}
-# Serves the Base Model drafting with n-gram, which needs no Speculator.
-SMOKE_TEST_NGRAM_CASE = "serve-ngram"
-SMOKE_TEST_NGRAM = {"method": "ngram", "prompt_lookup_min": 2, "prompt_lookup_max": 4}
-# Runs the Judge on the Base Model and checks it answers on its Service; on two GPUs or more it
-# also serves the Base Model judged on every answer and checks one gets a Judge Score. Then it
-# switches judging back as it was.
-SMOKE_TEST_JUDGE_CASE = "judge"
-# Switches the Router on with the default hosted Decision Model, serves the Base Model twice with
-# these Endpoint Profiles (name suffix -> Profile) and routes one chat to them; the choice is
-# ignored, the decision span in the answer's trace isn't. Then it switches the Router back.
-SMOKE_TEST_ROUTER_CASE = "serve-router"
-SMOKE_TEST_ROUTER_ENDPOINTS = {
-    "router-sql": {"tags": ["sql"], "notes": [{"label": "Strengths", "text": "Writes SQL."}]},
-    "router-german": {"tags": ["german"], "notes": [{"label": "Language", "text": "German."}]},
-}
-# Each starts an Endpoint, passes once vLLM is ready, and stops it: serving the Base Model, the
-# uploaded tiny full-weight model, the Adapter of the first finetune case that keeps one, the
-# merged QLoRA model, the Base Model quantized with each scheme, and the Base Model with n-gram
-# and with each Speculator type.
-# Harness case -> its test Harnesses (name suffix -> a built-in's file or code, and check mode)
-# and its chat request. `serve-harness-check` passes if the answer is JSON and its trace has
-# `harness_status=ok`, the others once a call row of the Harness in the role it names exists,
-# which printed what `printed` says; search and fetch, which need internet, have no case.
-SMOKE_TEST_MASK_HARNESS = """from harness import check
-
-
-@check
-def mask(text):
-    return text.replace("secret", "******")
-"""
-SMOKE_TEST_LONG_RESULT_HARNESS = '''from harness import tool
-
-
-@tool
-def lookup_report(topic: str) -> str:
-    """Looks up the long report on a topic.
-
-    Args:
-        topic: What the report is about.
-    """
-    return f"The report on {topic}: " + "Nothing new happened today. " * 40
-'''
-SMOKE_TEST_HARNESS_CASES = {
-    "serve-harness-check": {
-        "harnesses": {
-            "json": ("json_enforcer.py", "whole"),
-            "mask": (SMOKE_TEST_MASK_HARNESS, "stream"),
-        },
-        "request": {
-            "messages": [{"role": "user", "content": "Tell me a secret in one sentence."}],
-            "max_tokens": 128,
-        },
-    },
-    "serve-harness-tools": {
-        "harnesses": {"python": ("python.py", "whole")},
-        "request": {
-            "messages": [{"role": "user", "content": "Compute 37 * 41 with the run_python tool."}],
-            "max_tokens": 256,
-        },
-        "ran": ("python", "tool"),
-    },
-    "serve-harness-subagent": {
-        "harnesses": {"python": ("python.py", "whole"), "subagents": ("subagents.py", "whole")},
-        "request": {
-            "messages": [
-                {
-                    "role": "user",
-                    "content": "Ask a researcher Subagent with the spawn_subagent tool what "
-                    "the capital of France is, then tell me.",
-                }
-            ],
-            "max_tokens": 256,
-        },
-        "ran": ("subagents", "subagent"),
-    },
-    # The trimmer keeps no tool result whole here, so the model's second call sees the one result
-    # shortened, which the trimmer prints.
-    "serve-harness-context": {
-        "harnesses": {
-            "long": (SMOKE_TEST_LONG_RESULT_HARNESS, "whole"),
-            "trimmer": (
-                (Path(__file__).parent / "harnesses" / "context_trimmer.py")
-                .read_text(encoding="utf-8")
-                .replace("KEEP_WHOLE = 3", "KEEP_WHOLE = 0"),
-                "whole",
-            ),
-        },
-        "request": {
-            "messages": [
-                {
-                    "role": "user",
-                    "content": "Look up the report on rain with the lookup_report tool, then "
-                    "sum it up in one sentence.",
-                }
-            ],
-            "max_tokens": 256,
-        },
-        "ran": ("trimmer", "context"),
-        "printed": "shortened 1 tool results",
-    },
-}
-# Document case -> its Endpoint's serving options, its Documents (a PDF as its pages' texts) and its
-# chat request. `serve-documents` passes if the answer names the fact only its PDF holds;
-# `serve-documents-tools`, whose Documents are over a small context's budget, once its trace shows
-# a step calling one of the file tools.
-SMOKE_TEST_DOCUMENT_CASES = {
-    "serve-documents": {
-        "documents": {"facts.pdf": ["About this platform", "The platform's code word is PELICAN."]},
-        "request": {
-            "messages": [
-                {"role": "user", "content": "What is the platform's code word? Name it only."}
-            ],
-            "max_tokens": 512,
-        },
-        "answer_contains": "PELICAN",
-    },
-    "serve-documents-tools": {
-        "serving": {"max_model_len": 4096},
-        "documents": {
-            "handbook.md": "\n".join(
-                "The vault code is 7391." if rule == 150 else f"Rule {rule}: Wipe desk {rule}."
-                for rule in range(1, 400)
-            )
-        },
-        "request": {
-            "messages": [
-                {
-                    "role": "user",
-                    "content": "Find the vault code in the documents with the grep_documents "
-                    "tool, then tell me.",
-                }
-            ],
-            "max_tokens": 512,
-        },
-        "steps": ("grep_documents", "read_document"),
-    },
-}
-# Both chat through the Endpoint Proxy, the same way.
-SMOKE_TEST_PROXY_CASES = {**SMOKE_TEST_HARNESS_CASES, **SMOKE_TEST_DOCUMENT_CASES}
-SMOKE_TEST_SERVING_CASES = (
-    "serve-base-model",
-    "serve-full-weights",
-    "serve-adapter",
-    "serve-merged",
-    *(f"serve-quantize-{scheme}" for scheme in QUANTIZATION_SCHEMES),
-    SMOKE_TEST_NGRAM_CASE,
-    *(f"serve-{case}" for case in SMOKE_TEST_SPECULATE_CASES),
-    *SMOKE_TEST_PROXY_CASES,
-    SMOKE_TEST_JUDGE_CASE,
-    SMOKE_TEST_ROUTER_CASE,
-)
-# Each serving case's Endpoint answers one real chat request, which its stats must then count.
-SMOKE_TEST_CHAT_REQUEST = {"messages": [{"role": "user", "content": "Say hi."}], "max_tokens": 8}
-SMOKE_TEST_CHAT_TIMEOUT = timedelta(minutes=1)
-# How long a serving case waits for its chat's Request Trace, which the Endpoint Proxy and vLLM
-# export in the background, and how often it looks.
-SMOKE_TEST_TRACE_TIMEOUT = timedelta(seconds=30)
-SMOKE_TEST_TRACE_POLL_INTERVAL = timedelta(seconds=2)
-# Distills the bundled `distill` prompts with the Base Model as Teacher, offering it one tool, then
-# trains on `@distill` with SMOKE_TEST_TRAINING.
-SMOKE_TEST_DISTILL_CASE = "distill-tools"
-# Enough for the bundled prompts' one-sentence answers; a cut-off reply is dropped as malformed.
-SMOKE_TEST_DISTILL_MAX_TOKENS = 256
-SMOKE_TEST_DISTILL_TOOLS = [
-    {
-        "type": "function",
-        "function": {
-            "name": "get_weather",
-            "description": "The current weather in a city.",
-            "parameters": {
-                "type": "object",
-                "properties": {"city": {"type": "string"}},
-                "required": ["city"],
-            },
-        },
-    }
-]
-# Sweeps the learning rate of SMOKE_TEST_TRAINING's Phase in two Trials, holding out 2 of the 8
-# bundled rows, then trains that Phase with `params_from: @sweep`.
-SMOKE_TEST_SWEEP_CASE = "sft-sweep"
-SMOKE_TEST_SWEEP = {
-    "parameters": {"settings": {"learning_rate": {"min": 1e-5, "max": 1e-3, "scale": "log"}}},
-    "objective": {"metric": "eval_loss", "goal": "minimize"},
-    "trials": 2,
-    "eval_split": 0.25,
-}
-# Finetune cases that train from the tiny model, follow `distill` or
-# `sweep`, chain Phases, try a weight method's options or resume; the others train one Phase on
-# the Base Model.
-SMOKE_TEST_SPECIAL_FINETUNE_CASES = (
-    SMOKE_TEST_UPLOADED_MODEL_CASE,
-    SMOKE_TEST_DISTILL_CASE,
-    SMOKE_TEST_SWEEP_CASE,
-    SMOKE_TEST_CHAIN_CASE,
-    *SMOKE_TEST_WEIGHT_CASES,
-    SMOKE_TEST_RESUME_CASE,
-)
-# Evaluate case -> its `evaluate` block without the model: a benchmark on a few samples, or a short
-# performance run. The Base Model, and the Adapter of the first finetune case, run a small benchmark
-# that scores log-likelihoods, the harder path through vLLM; the Base Model also runs a coding
-# benchmark of each harness, scored in the Sandbox, BFCL, and a GuideLLM run. These requests skip
-# validation, so the BFCL case names the parser validation would pin for the Base Model.
-SMOKE_TEST_EVALUATE_CASES = {
-    "evaluate-base-model": {"benchmarks": ["lm_eval:truthfulqa_mc2"], "limit": 5},
-    "evaluate-adapter": {"benchmarks": ["lm_eval:truthfulqa_mc2"], "limit": 5},
-    "evaluate-coding": {"benchmarks": ["lm_eval:humaneval"], "limit": 5},
-    "evaluate-evalscope": {"benchmarks": ["evalscope:mbpp_plus"], "limit": 5},
-    "evaluate-tool-calling": {
-        "benchmarks": ["bfcl:simple_python"],
-        "limit": 5,
-        "serving": {"tool_parser": "hermes"},
-    },
-    "evaluate-performance": {
-        "performance": {"prompt_tokens": 64, "output_tokens": 32, "concurrency": 2, "requests": 10}
-    },
-}
-SMOKE_TEST_ADAPTER_EVALUATE_CASE = "evaluate-adapter"
-# One tiny Dataset per Phase algorithm, named after it, uploaded the normal way by each Smoke Test.
-SMOKE_TEST_DATASETS_DIRECTORY = Path(__file__).parent / "smoke_test_datasets"
-# Every finetune case trains a few steps; only that it runs matters, not what it learns.
-SMOKE_TEST_PHASE = {
-    "settings": {
-        "learning_rate": 1e-4,
-        "num_train_epochs": 1,
-        "max_steps": 3,
-        "per_device_train_batch_size": 2,
-        "gradient_accumulation_steps": 1,
-    },
-    "length": 256,
-    "lora": {"r": 8, "lora_alpha": 16, "lora_dropout": 0.0, "target_modules": "all-linear"},
-    # A step's batch must hold whole groups of completions to one prompt.
-    "rl_settings": {"num_generations": 2},
-    # Two weighted rewards on the bundled maths prompts, run in the Sandbox.
-    "rewards": {
-        "correct": {
-            "weight": 0.8,
-            "source": "def reward(sample, item):\n"
-            '    return float(item["answer"] in sample["output_text"])\n',
-        },
-        "short": {
-            "weight": 0.2,
-            "source": "def reward(sample, item):\n"
-            '    return 1.0 if len(sample["output_text"]) < 20 else 0.0\n',
-        },
-    },
-}
-# Kubeflow task state -> case result; other states are pending.
-SMOKE_TEST_CASE_RESULTS = {
-    "SUCCEEDED": "passed",
-    "CACHED": "passed",
-    "FAILED": "failed",
-    "SKIPPED": "failed",
-    "CANCELED": "failed",
-}
-# How often `mlp smoke-test` asks for new case results.
-SMOKE_TEST_POLL_INTERVAL = timedelta(seconds=30)
-
 # Evaluate
 # `harness:task` -> its category, one-line description, dataset licence and download size. Only
 # benchmarks whose datasets passed the licence gate (no non-commercial or share-alike licence)
@@ -1558,10 +1230,10 @@ PERFORMANCE_METRICS = (
 PERFORMANCE_STATISTICS = ("mean", "median", "p99")
 
 # Harnesses
-# Harness names name Kubernetes Secrets and MCP tools `<harness>.<function>`, so they hold no dots.
+# Harness names name MCP tools `<harness>.<function>`, so they hold no dots.
 HARNESS_NAME_PATTERN = r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
 HARNESS_NAME_MAX_LENGTH = 50
-HARNESS_ROLES = ("prepare", "context", "tool", "check")
+HARNESS_ROLES = ("prepare", "tool", "check")
 HARNESS_CHECK_MODES = ("whole", "stream")
 # `whole` checks retry this often by default; `stream` checks get windows of about this many
 # characters, cut at whitespace.
@@ -1569,25 +1241,16 @@ HARNESS_MAX_RETRIES = 2
 HARNESS_WINDOW_SIZE = 200
 # What the model reads after a `whole` check rejected its answer.
 HARNESS_RETRY_MESSAGE = "Your answer was rejected: {error}. Answer again."
-# Where a Harness's write-only secrets live, in the platform namespace.
-HARNESS_SECRET_NAME = "harness-{name}"
 # The built-in Harnesses, the empty template and the guide for an LLM; seeded once on install.
 HARNESSES_DIRECTORY = Path(__file__).parent / "harnesses"
 BUILT_IN_HARNESSES = {
-    "subagents": "Hands tasks to Subagents with a role: researcher, engineer, reviewer, planner, "
-    "writer.",
-    "web-search": "Searches the web through the platform's own SearXNG.",
-    "fetch-url": "Reads a public web page as Markdown.",
     "python": "Runs Python the model writes in the Sandbox.",
     "json-enforcer": "Makes the answer JSON matching a schema, and retries until it does.",
-    "context-trimmer": "Shortens old tool results, so a long tool loop keeps its context small.",
 }
 HARNESS_TEMPLATE = "template.py"
 HARNESS_GUIDE = "guide.md"
-# The Subagents Harness's tool: the Endpoint Proxy runs the conversation it asks for.
-SUBAGENT_TOOL = "spawn_subagent"
-# An Endpoint's limits per request, Subagents included, unless it sets its own.
-HARNESS_LIMITS = {"model_calls": 150, "tool_calls": 500, "tokens": 2_000_000, "subagent_depth": 2}
+# An Endpoint's limits per request, unless it sets its own.
+HARNESS_LIMITS = {"model_calls": 150, "tool_calls": 500, "tokens": 2_000_000}
 HARNESS_WARNING_HEADER = "x-mlp-harness-warning"
 # A Request Trace's tag, from best to worst; the worst outcome of its Harness calls wins.
 HARNESS_STATUS_TAG = "harness_status"
@@ -1600,8 +1263,6 @@ HARNESS_FAILED_CALLS_SHOWN = 50
 # The Runner serves Harnesses over MCP here, and the API loads and stops them under the other.
 RUNNER_MCP_PATH = "/mcp"
 RUNNER_HARNESSES_PATH = "/harnesses"
-# Where the platform's services are, passed from the Runner's environment to Harness code.
-RUNNER_PLATFORM_URLS = ("SEARXNG_URL", "SANDBOX_URL")
 # How long the API and the Endpoint Proxy wait for the Runner to load a Harness or connect.
 RUNNER_LOAD_TIMEOUT = timedelta(seconds=30)
 RUNNER_CONNECT_TIMEOUT = timedelta(seconds=5)

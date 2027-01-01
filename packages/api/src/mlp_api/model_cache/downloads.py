@@ -32,7 +32,7 @@ def fetched_references(state, request: PipelineRequest) -> list[str]:
 
 
 def base_model_of(state, model: str) -> str | None:
-    """The Base Model the model is or is built on; None for an Endpoint or a Stage's output."""
+    """The Base Model the model is or is built on; None for a Stage's output."""
     if model.startswith("hf:"):
         return model
     if model.startswith("model:"):

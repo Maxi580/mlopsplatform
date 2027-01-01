@@ -42,9 +42,7 @@ spec:
           env:
             - name: UVICORN_PORT
               value: {{ .Values.ports.runner | quote }}
-            # Where the built-in Harnesses search the web and run the model's code.
-            - name: SEARXNG_URL
-              value: http://searxng.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ports.searxng }}
+            # Where the Python Harness runs the model's code.
             - name: SANDBOX_URL
               value: http://sandbox.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ports.sandbox }}
           resources:
@@ -59,8 +57,8 @@ spec:
             tcpSocket:
               port: {{ .Values.ports.runner }}
 ---
-# Only the Endpoint Proxy and the API reach the Runner; Harness code reaches the internet, DNS,
-# SearXNG and the Sandbox, but nothing else inside the cluster or the machine's network.
+# Only the Endpoint Proxy and the API reach the Runner; Harness code reaches the internet, DNS
+# and the Sandbox, but nothing else inside the cluster or the machine's network.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -95,12 +93,6 @@ spec:
           protocol: UDP
         - port: 53
           protocol: TCP
-    - to:
-        - podSelector:
-            matchLabels:
-              app: searxng
-      ports:
-        - port: {{ .Values.ports.searxng }}
     - to:
         - podSelector:
             matchLabels:

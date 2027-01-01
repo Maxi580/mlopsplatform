@@ -486,7 +486,7 @@ const appliesSchema = {
     Distill: {
       type: "object",
       properties: {
-        teacher: { type: "string", references: ["hf:", "model:", "endpoint:"] },
+        teacher: { type: "string", references: ["hf:", "model:"] },
         api_url: {
           anyOf: [{ type: "string" }, { type: "null" }],
           default: null,

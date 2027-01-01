@@ -79,7 +79,7 @@ export const REWARD_TEMPLATE = `def reward(sample, item):
 // How long a model picker waits after a keystroke before it searches the Hub.
 export const MODEL_SEARCH_DELAY_MS = 300;
 // The References that make a field a model picker; any other field taking `dataset:` is a Dataset's.
-export const MODEL_REFERENCES = ["hf:", "model:", "endpoint:"];
+export const MODEL_REFERENCES = ["hf:", "model:"];
 // What the Chat tab starts with, and the source its requests are traced with.
 export const CHAT_DEFAULTS = { system: "", temperature: "0.7", max_tokens: "1024" };
 export const CHAT_SOURCE = "chat";
@@ -98,7 +98,6 @@ export const HARNESS_CHECK_MODES = {
 };
 export const HARNESS_ROLES = {
   prepare: "prepare",
-  context: "context",
   tool: "tools",
   check: "check",
 };
@@ -106,13 +105,11 @@ export const HARNESS_LIMITS = {
   model_calls: "Model calls",
   tool_calls: "Tool calls",
   tokens: "Tokens",
-  subagent_depth: "Subagent depth",
 };
 export const HARNESS_LIMIT_DEFAULTS = {
   model_calls: 150,
   tool_calls: 500,
   tokens: 2000000,
-  subagent_depth: 2,
 };
 export const HARNESS_WARNING_HEADER = "x-mlp-harness-warning";
 export const HARNESS_STATUSES = ["ok", "retried", "retries_exhausted", "blocked", "failed"];

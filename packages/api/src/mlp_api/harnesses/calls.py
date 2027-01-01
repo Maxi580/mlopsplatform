@@ -10,13 +10,13 @@ from mlp_core import config
 
 
 class HarnessCall(BaseModel):
-    """One call the Endpoint Proxy made: a `prepare`, `check`, `tool` or Subagent."""
+    """One call the Endpoint Proxy made: a `prepare`, `check` or `tool`."""
 
     time: datetime
     harness: str
     endpoint: str
     trace_id: str | None = None
-    role: Literal[(*config.HARNESS_ROLES, "subagent")]
+    role: Literal[config.HARNESS_ROLES]
     function: str
     status: Literal["ok", "retry", "block", "error"]
     retries: int = 0

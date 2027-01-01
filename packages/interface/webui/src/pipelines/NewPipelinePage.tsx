@@ -11,20 +11,11 @@ import {
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError, callApi, errorMessage, useApi } from "../api";
-import {
-  BENCHMARKS,
-  DATASETS,
-  ENDPOINTS,
-  MODELS,
-  PIPELINES,
-  SCHEMA,
-  VALIDATE_PIPELINE,
-} from "../apiPaths";
+import { BENCHMARKS, DATASETS, MODELS, PIPELINES, SCHEMA, VALIDATE_PIPELINE } from "../apiPaths";
 import { DRAFT_KEY, SECRET_SLOTS } from "../config";
 import type { Catalog } from "../fields/catalog";
 import SecretInput from "../fields/SecretInput";
 import { formatBytes } from "../formatBytes";
-import type { Endpoint } from "../serving/endpoint";
 import type { Dataset, RegisteredModel } from "../storage/storage";
 import { usePreview } from "../usePreview";
 import FormSectionView, { SectionSwitch, SectionTitle } from "./FormSectionView";
@@ -54,12 +45,10 @@ export default function NewPipelinePage() {
   const schema = useApi<Record<string, unknown>>(SCHEMA).data;
   const datasets = useApi<Dataset[]>(DATASETS);
   const models = useApi<RegisteredModel[]>(MODELS).data;
-  const endpoints = useApi<Endpoint[]>(ENDPOINTS).data;
   const benchmarks = useApi<Benchmark[]>(BENCHMARKS).data;
   const catalog = {
     datasets: datasets.data ?? [],
     models: models ?? [],
-    endpoints: endpoints ?? [],
     reloadDatasets: datasets.reload,
   };
 

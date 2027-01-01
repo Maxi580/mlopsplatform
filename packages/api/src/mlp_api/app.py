@@ -23,7 +23,6 @@ from mlp_api import (
     pipelines_routes,
     router_routes,
     settings_routes,
-    smoke_tests_routes,
     storage_routes,
 )
 from mlp_api.auth.session import require_login
@@ -36,7 +35,7 @@ from mlp_api.pipelines.cluster import Cluster
 from mlp_api.pipelines.hugging_face import HuggingFace
 from mlp_api.pipelines.lifecycle import fail_unsubmitted_pipelines
 from mlp_api.pipelines.reconciler import reconcile_forever
-from mlp_api.storage.database import create_tables
+from mlp_api.storage.database import metadata
 from mlp_api.storage.object_store import ObjectStore
 from mlp_core import config
 from mlp_core.settings import Settings
@@ -65,7 +64,7 @@ async def lifespan(app: FastAPI):
     # Where steps put Base Models (HF_HOME) and benchmarks, mounted at the same path.
     app.state.model_cache = Path(config.MODEL_CACHE_PATH)
     app.state.engine = create_engine(os.environ["DATABASE_URL"])
-    create_tables(app.state.engine)
+    metadata.create_all(app.state.engine)
     fail_unsubmitted_pipelines(app.state.engine)
     seed_built_in_harnesses(app.state.engine)
     stop = threading.Event()
@@ -93,5 +92,4 @@ app.include_router(model_cache_routes.router)
 app.include_router(models_routes.router)
 app.include_router(pipelines_routes.router)
 app.include_router(settings_routes.router)
-app.include_router(smoke_tests_routes.router)
 app.include_router(storage_routes.router)

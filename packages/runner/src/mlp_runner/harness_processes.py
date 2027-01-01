@@ -17,8 +17,8 @@ class HarnessCodeError(Exception):
 class HarnessProcesses:
     """A Harness's processes, each with its code loaded, answering one call at a time."""
 
-    def __init__(self, code: str, secrets: dict[str, str], version: str, settings: Settings):
-        self.code, self.secrets, self.version, self.settings = code, secrets, version, settings
+    def __init__(self, code: str, version: str, settings: Settings):
+        self.code, self.version, self.settings = code, version, settings
         self.functions: list[dict] = []
         self.idle: asyncio.Queue[HarnessProcess] = asyncio.Queue()
         # Processes starting in place of failed ones, held so none is garbage-collected.
@@ -82,7 +82,7 @@ class HarnessProcesses:
 
 
 class HarnessProcess:
-    """One Python process with the Harness's code loaded, limited in memory, with its secrets."""
+    """One Python process with the Harness's code loaded, limited in memory."""
 
     def __init__(self, harness: HarnessProcesses):
         self.harness = harness
@@ -91,17 +91,14 @@ class HarnessProcess:
     async def start(self) -> list[dict]:
         """Its functions; HarnessCodeError with the Python error if the code doesn't load."""
         harness = self.harness
-        # A fresh environment with only the platform's URLs and the secrets.
-        urls = {
-            name: os.environ[name] for name in config.RUNNER_PLATFORM_URLS if name in os.environ
-        }
         self.process = await asyncio.create_subprocess_exec(
             *process_command(harness.settings),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
             cwd=harness.directory.name,
-            env={"PATH": os.defpath, **urls, **harness.secrets},
+            # A fresh environment, where the Python Harness finds the Sandbox.
+            env={"PATH": os.defpath, "SANDBOX_URL": os.environ["SANDBOX_URL"]},
             limit=2**24,
         )
         try:

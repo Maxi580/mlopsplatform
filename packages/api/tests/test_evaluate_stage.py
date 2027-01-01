@@ -2,12 +2,10 @@ import json
 
 import pytest
 
-from mlp_api.endpoints.lifecycle import reconcile_endpoints
 from mlp_api.pipelines.hugging_face import HubModel
 from mlp_core import api_paths, config
 
 from .test_endpoints import register_adapter
-from .test_endpoints import start as start_endpoint
 from .test_model_cache import cache_benchmark
 from .test_pipeline_request import BASE_MODEL, COMMIT, pipeline_request
 from .test_pipelines import submit, submittable, submitted_pipeline  # noqa: F401
@@ -38,12 +36,6 @@ def errors(api, request) -> list[dict]:
     response = validate(api, request)
     assert response.status_code == 422, response.text
     return response.json()["detail"]
-
-
-def running_endpoint(api, cluster, name="chat"):
-    assert start_endpoint(api, f"hf:{BASE_MODEL}", name=name).status_code == 201
-    cluster.endpoint_states[name] = "running"
-    reconcile_endpoints(api.app.state)
 
 
 def tasks(cluster) -> dict:
@@ -97,7 +89,6 @@ def test_unknown_benchmarks_are_rejected(logged_in_api):
     ("model", "message"),
     [
         ("model:missing", "no Registered Model `missing`"),
-        ("endpoint:chat", "no Endpoint chat is running"),
         ("@finetune", "`finetune` isn't enabled"),
     ],
 )
@@ -106,35 +97,6 @@ def test_a_model_that_cannot_be_evaluated_is_rejected(logged_in_api, model, mess
 
     assert error["loc"] == ["evaluate", "model"]
     assert message in error["msg"]
-
-
-def test_an_endpoint_still_pending_is_rejected(logged_in_api):
-    assert start_endpoint(logged_in_api, f"hf:{BASE_MODEL}", name="chat").status_code == 201
-
-    [error] = errors(logged_in_api, evaluate_only("endpoint:chat"))
-
-    assert "no Endpoint chat is running" in error["msg"]
-
-
-def test_serving_options_are_for_evaluates_own_vllm_not_an_endpoint(logged_in_api, cluster):
-    running_endpoint(logged_in_api, cluster)
-    serving = {"serving": {"max_model_len": 2048}}
-
-    assert validate(logged_in_api, evaluate_only(f"hf:{BASE_MODEL}", **serving)).status_code == 200
-    [error] = errors(logged_in_api, evaluate_only("endpoint:chat", **serving))
-    assert "serves with its own options" in error["msg"]
-
-
-def test_performance_is_measured_on_evaluates_own_vllm_not_a_shared_endpoint(
-    logged_in_api, cluster
-):
-    running_endpoint(logged_in_api, cluster)
-    performance = {"performance": {"concurrency": 4}}
-
-    assert validate(logged_in_api, evaluate_only(f"hf:{BASE_MODEL}", **performance)).is_success
-    [error] = errors(logged_in_api, evaluate_only("endpoint:chat", **performance))
-    assert error["loc"] == ["evaluate", "model"]
-    assert "performance" in error["msg"]
 
 
 def test_evaluate_runs_benchmarks_performance_or_both(logged_in_api):
@@ -197,7 +159,6 @@ def test_evaluate_runs_after_finetune(logged_in_api, cluster):
     assert evaluate["dependentTasks"] == ["finetune"]
     assert inputs(evaluate)["pipeline_id"] == str(pipeline_id)
     assert json.loads(inputs(evaluate)["request"])["evaluate"]["model"] == "@finetune"
-    assert inputs(evaluate)["endpoint_url"] == ""
 
 
 def test_evaluate_serves_the_model_with_vllm_on_a_gpu_offline(logged_in_api, cluster):
@@ -228,18 +189,6 @@ def test_evaluating_an_adapter_fetches_its_base_model(
     submit(logged_in_api, evaluate_only("model:qwen-sft@1"))
 
     assert inputs(tasks(cluster)["fetch"])["references"] == f"{PINNED_BASE_MODEL},{GSM8K}"
-
-
-def test_a_running_endpoint_is_evaluated_through_its_service_without_a_gpu(logged_in_api, cluster):
-    running_endpoint(logged_in_api, cluster)
-
-    response = submit(logged_in_api, evaluate_only("endpoint:chat"))
-
-    assert response.status_code == 202, response.text
-    evaluate = tasks(cluster)["evaluate"]
-    assert inputs(evaluate)["endpoint_url"] == "http://endpoint-chat.mlp.svc:8000"
-    assert "resources" not in container(cluster, "evaluate")
-    assert inputs(tasks(cluster)["fetch"])["references"] == GSM8K
 
 
 def test_evaluate_is_listed_as_a_stage(logged_in_api):
@@ -293,18 +242,6 @@ def test_bfcl_needs_a_model_with_a_tool_parser_or_an_override(logged_in_api, hug
     assert error["loc"] == ["evaluate", "benchmarks"]
     assert "no tool parser" in error["msg"]
     assert response.json()["request"]["evaluate"]["serving"]["tool_parser"] == "pythonic"
-
-
-def test_bfcl_on_an_endpoint_uses_the_endpoints_own_tool_parser(
-    logged_in_api, hugging_face, cluster
-):
-    hugging_face.models[BASE_MODEL] = HubModel(COMMIT, needs_remote_code=False, model_type="qwen2")
-    running_endpoint(logged_in_api, cluster)
-
-    response = validate(logged_in_api, evaluate_only("endpoint:chat", benchmarks=[BFCL]))
-
-    assert response.status_code == 200, response.text
-    assert response.json()["request"]["evaluate"]["serving"] is None
 
 
 def test_evaluates_vllm_requests_its_serving_share_and_gets_it_as_the_step_env(

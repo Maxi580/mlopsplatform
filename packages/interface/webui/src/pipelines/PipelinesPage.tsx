@@ -146,7 +146,7 @@ function PipelineRow({
   // Cancelling asks once more in place, rather than in a browser dialog.
   const [confirming, setConfirming] = useState(false);
   const [resuming, setResuming] = useState(false);
-  const resumable = RESUMABLE_STATUSES.includes(pipeline.status) && pipeline.cases == null;
+  const resumable = RESUMABLE_STATUSES.includes(pipeline.status);
   const created = new Date(pipeline.created_at);
   const sharesHeld = gpuSharesSummary(pipeline.gpu_shares);
 

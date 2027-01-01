@@ -1,9 +1,9 @@
 from sqlalchemy import select
 
+from mlp_api.endpoints.environment import endpoint_service_url
 from mlp_api.endpoints.lifecycle import find_endpoint, traces_experiment_id
 from mlp_api.endpoints.table import endpoint
 from mlp_api.harnesses.endpoint_harnesses import proxy_harnesses_header
-from mlp_api.pipelines.compiler import endpoint_service_url
 from mlp_api.router.settings import router_settings
 from mlp_core import config
 

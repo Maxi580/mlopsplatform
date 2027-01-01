@@ -56,9 +56,8 @@ def test_a_model_version_can_teach(logged_in_api, model_registry, object_store):
     )
 
 
-@pytest.mark.parametrize("teacher", ["gpt-4.1", "endpoint:chat"])
-def test_a_teacher_outside_the_job_is_rejected(logged_in_api, teacher):
-    [error] = errors(logged_in_api, distilling(teacher))
+def test_a_teacher_outside_the_job_is_rejected(logged_in_api):
+    [error] = errors(logged_in_api, distilling("gpt-4.1"))
 
     assert error["loc"] == ["finetune", "phases", 0]
     assert "loaded beside the Student: hf:… or model:…" in error["msg"]

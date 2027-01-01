@@ -63,23 +63,21 @@ def test_the_built_in_harnesses_are_seeded_once_and_a_deleted_one_stays_deleted(
 
 
 def test_the_runner_loads_every_harness_and_stops_deleted_ones(logged_in_api, runner):
-    runner.harnesses["gone"] = {"code": "", "secrets": {}, "version": "1"}
+    runner.harnesses["gone"] = {"code": "", "version": "1"}
 
     load_harnesses_into_runner(logged_in_api.app.state)
 
     assert set(runner.harnesses) == set(config.BUILT_IN_HARNESSES)
-    subagents = harness(logged_in_api, "subagents")["functions"]
-    assert [(f["name"], f["role"]) for f in subagents] == [("spawn_subagent", "tool")]
+    python = harness(logged_in_api, "python")["functions"]
+    assert [(f["name"], f["role"]) for f in python] == [("run_python", "tool")]
     # A second round finds every version loaded.
-    runner.harnesses["subagents"]["code"] = "loaded"
+    runner.harnesses["python"]["code"] = "loaded"
     load_harnesses_into_runner(logged_in_api.app.state)
-    assert runner.harnesses["subagents"]["code"] == "loaded"
+    assert runner.harnesses["python"]["code"] == "loaded"
 
 
-def test_a_saved_harness_runs_in_the_runner_with_its_secrets_which_stay_write_only(
-    logged_in_api, runner, cluster
-):
-    response = create(logged_in_api, secrets={"API_TOKEN": "s3cret"}, description="Weather.")
+def test_a_saved_harness_runs_in_the_runner(logged_in_api, runner):
+    response = create(logged_in_api, description="Weather.")
 
     assert response.status_code == 201, response.text
     saved = response.json()
@@ -91,17 +89,14 @@ def test_a_saved_harness_runs_in_the_runner_with_its_secrets_which_stay_write_on
         "description": "The city.",
         "type": "string",
     }
-    assert saved["secret_names"] == ["API_TOKEN"]
-    assert "s3cret" not in json.dumps(saved)
-    assert runner.harnesses["weather"]["secrets"] == {"API_TOKEN": "s3cret"}
-    assert cluster.harness_secrets("weather") == {"API_TOKEN": "s3cret"}
+    assert runner.harnesses["weather"]["code"] == WEATHER
 
 
 @pytest.mark.parametrize(
     ("code", "error"),
     [
         ("import not_a_module", "ModuleNotFoundError"),
-        ("x = 1", "no @prepare, @context, @tool or @check function"),
+        ("x = 1", "no @prepare, @tool or @check function"),
         (WEATHER.replace("        city: The city.\n", ""), "documents no city"),
     ],
 )
@@ -119,22 +114,19 @@ def test_a_name_is_taken_once(logged_in_api):
     assert create(logged_in_api).status_code == 409
 
 
-def test_an_edit_reloads_the_harness_and_changes_only_the_secrets_it_names(
-    logged_in_api, runner, cluster
-):
-    create(logged_in_api, secrets={"KEEP": "a", "DROP": "b"})
+def test_an_edit_reloads_the_harness_and_changes_only_what_it_names(logged_in_api, runner):
+    create(logged_in_api, description="Weather.")
     version = runner.harnesses["weather"]["version"]
 
     response = logged_in_api.put(
         api_paths.HARNESS.format(name="weather"),
-        json={"check_mode": "stream", "window_size": 50, "secrets": {"DROP": None, "NEW": "c"}},
+        json={"check_mode": "stream", "window_size": 50},
     )
 
     assert response.status_code == 200, response.text
     assert (response.json()["check_mode"], response.json()["window_size"]) == ("stream", 50)
-    assert response.json()["secret_names"] == ["KEEP", "NEW"]
+    assert response.json()["description"] == "Weather."
     assert runner.harnesses["weather"]["version"] != version
-    assert cluster.harness_secrets("weather") == {"KEEP": "a", "NEW": "c"}
 
 
 def test_an_edit_the_runner_refuses_keeps_the_harness_as_it_was(logged_in_api, runner):

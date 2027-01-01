@@ -1,8 +1,6 @@
 import pytest
-from sqlalchemy import update
 
 from mlp_api.pipelines.cluster import KubeflowRun
-from mlp_api.pipelines.lifecycle import pipeline as pipeline_table
 from mlp_api.pipelines.reconciler import reconcile_pipelines
 from mlp_core import api_paths
 
@@ -84,7 +82,6 @@ def test_a_phase_saves_checkpoints_at_the_platforms_interval_and_resumes_none(
     # checkpoint_minutes from the settings ConfigMap.
     assert finetune["checkpoint_minutes"] == "30"
     assert finetune["resume_checkpoint"] == ""
-    assert finetune["stop_after_checkpoint"] == ""
 
 
 def test_resume_skips_finished_phases_and_continues_the_failed_one_from_its_checkpoint(
@@ -175,38 +172,9 @@ def test_resume_refuses_a_serving_share_for_a_stage_that_serves_nothing(logged_i
     assert "evaluate" in response.json()["detail"]
 
 
-def store_request_with_quantization(api, pipeline_id):
-    """Rewrites the Pipeline's request as stored before `quantization` left the serving options."""
-    stored = pipeline(api, pipeline_id).json()["request"]
-    stored["evaluate"]["serving"]["quantization"] = None
-    with api.app.state.engine.begin() as connection:
-        connection.execute(
-            update(pipeline_table).where(pipeline_table.c.id == pipeline_id).values(request=stored)
-        )
-
-
 def evaluating_with_serving() -> dict:
     evaluate = {"benchmarks": ["lm_eval:gsm8k"], "serving": {"max_model_len": 4096}}
     return {**pipeline_request(), "evaluate": evaluate}
-
-
-def test_a_pipeline_stored_with_quantization_resumes(logged_in_api):
-    failed = failed_pipeline(logged_in_api, evaluating_with_serving())
-    store_request_with_quantization(logged_in_api, failed)
-
-    response = resume(logged_in_api, failed)
-
-    assert response.status_code == 202, response.text
-
-
-def test_a_pipeline_stored_with_quantization_can_be_submitted_again(logged_in_api):
-    failed = failed_pipeline(logged_in_api, evaluating_with_serving())
-    store_request_with_quantization(logged_in_api, failed)
-
-    # What `mlp rerun` does.
-    response = submit(logged_in_api, pipeline(logged_in_api, failed).json()["request"])
-
-    assert response.status_code == 202, response.text
 
 
 def test_a_new_pipeline_request_with_quantization_is_rejected(logged_in_api):

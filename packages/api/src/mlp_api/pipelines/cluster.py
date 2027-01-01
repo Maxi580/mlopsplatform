@@ -1,7 +1,6 @@
-import base64
 import os
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cached_property
 
@@ -10,8 +9,8 @@ from kubernetes import client
 from kubernetes import config as kubernetes_config
 from kubernetes.client.exceptions import ApiException
 
-from mlp_api.endpoints.environment import EndpointEnvironment
-from mlp_api.pipelines.compiler import StepEnvironment, endpoint_service_url
+from mlp_api.endpoints.environment import EndpointEnvironment, endpoint_service_url
+from mlp_api.pipelines.compiler import StepEnvironment
 from mlp_core import config
 
 
@@ -19,8 +18,6 @@ from mlp_core import config
 class KubeflowRun:
     state: str
     mlflow_run_url: str | None
-    # Display name of each step that started -> its Kubeflow state.
-    step_states: dict[str, str] = field(default_factory=dict)
 
 
 class Cluster:
@@ -64,33 +61,6 @@ class Cluster:
         now = datetime.now(UTC)
         return {s.metadata.name: now - s.metadata.creation_timestamp for s in secrets.items}
 
-    def harness_secrets(self, name: str) -> dict[str, str]:
-        """A Harness's secrets, from its Secret in the platform namespace; none without one."""
-        secret_name = config.HARNESS_SECRET_NAME.format(name=name)
-        try:
-            secret = self.kubernetes.read_namespaced_secret(
-                secret_name, self.endpoint_environment.namespace
-            )
-        except ApiException as error:
-            if error.status != 404:
-                raise
-            return {}
-        return {key: base64.b64decode(value).decode() for key, value in (secret.data or {}).items()}
-
-    def set_harness_secrets(self, name: str, values: dict[str, str]) -> None:
-        """Replaces a Harness's secrets; without any, it has no Secret."""
-        secret_name = config.HARNESS_SECRET_NAME.format(name=name)
-        namespace = self.endpoint_environment.namespace
-        try:
-            self.kubernetes.delete_namespaced_secret(secret_name, namespace)
-        except ApiException as error:
-            if error.status != 404:
-                raise
-        if values:
-            metadata = client.V1ObjectMeta(name=secret_name)
-            secret = client.V1Secret(metadata=metadata, string_data=values)
-            self.kubernetes.create_namespaced_secret(namespace, secret)
-
     def submit_run(self, display_name: str, pipeline_spec: dict) -> str:
         run = {"display_name": display_name, "pipeline_spec": pipeline_spec}
         response = self.kubeflow.post("/runs", json=run)
@@ -109,16 +79,7 @@ class Cluster:
             raise RuntimeError(f"Kubeflow can't read run {run_id}: {run['error'].get('message')}")
         # KFP's MLflow plugin reports the run's MLflow Run here once it is configured.
         mlflow = run.get("plugins_output", {}).get("mlflow", {}).get("entries", {})
-        steps = run.get("run_details", {}).get("task_details", [])
-        names = step_display_names(run)
-        return KubeflowRun(
-            run["state"],
-            mlflow.get("run_url", {}).get("value"),
-            {
-                names.get(s.get("display_name"), s.get("display_name")): s.get("state")
-                for s in steps
-            },
-        )
+        return KubeflowRun(run["state"], mlflow.get("run_url", {}).get("value"))
 
     def terminate_run(self, run_id: str) -> None:
         response = self.kubeflow.post(f"/runs/{run_id}:terminate")
@@ -262,39 +223,6 @@ class Cluster:
         response.raise_for_status()
         return response.json()
 
-    def send_chat_request(
-        self, name: str, request: dict, experiment_id: str, harnesses: str | None = None
-    ) -> str:
-        """The trace ID of a chat request the Endpoint answered through the Endpoint Proxy."""
-        # Routed as the Endpoint Key check would route it, with what runs around the model.
-        environment = self.endpoint_environment
-        headers = {
-            config.PROXY_UPSTREAM_HEADER: endpoint_service_url(name, environment.namespace),
-            config.PROXY_EXPERIMENT_HEADER: experiment_id,
-        }
-        if harnesses:
-            headers[config.PROXY_HARNESSES_HEADER] = harnesses
-        response = httpx.post(
-            f"{environment.proxy_url}/v1/chat/completions",
-            json={"model": name, **request},
-            headers=headers,
-            timeout=config.SMOKE_TEST_CHAT_TIMEOUT.total_seconds(),
-        )
-        response.raise_for_status()
-        return response.headers[config.TRACE_ID_HEADER]
-
-    def send_routed_chat_request(self, request: dict) -> tuple[str, str]:
-        """The trace ID of a chat request the Router answered, and the Endpoint it chose."""
-        # Routed as the Router Key check would route it.
-        response = httpx.post(
-            f"{self.endpoint_environment.proxy_url}/v1/chat/completions",
-            json={"model": config.AUTO_MODEL, **request},
-            headers={config.PROXY_UPSTREAM_HEADER: config.PROXY_ROUTED},
-            timeout=config.SMOKE_TEST_CHAT_TIMEOUT.total_seconds(),
-        )
-        response.raise_for_status()
-        return response.headers[config.TRACE_ID_HEADER], response.json()["model"]
-
     def machine_gpu_readings(self) -> dict[str, list[dict]]:
         """Machine -> its reporter's GPU readings; a machine that doesn't answer is left out."""
         reporters = self.kubernetes.list_namespaced_pod(
@@ -359,11 +287,3 @@ def is_crash_looping(pod) -> bool:
 def container_statuses(pod) -> list:
     """The statuses of its init containers, which run first, then its containers."""
     return (pod.status.init_container_statuses or []) + (pod.status.container_statuses or [])
-
-
-# KFP names a run's steps by task, e.g. `finetune-2`; the compiler's display names are in its spec.
-def step_display_names(run: dict) -> dict[str, str]:
-    """Each top-level task of the run -> the display name the compiler gave it."""
-    spec = run.get("pipeline_spec", {}).get("pipeline_spec", {})
-    tasks = spec.get("root", {}).get("dag", {}).get("tasks", {})
-    return {task: found["taskInfo"]["name"] for task, found in tasks.items()}

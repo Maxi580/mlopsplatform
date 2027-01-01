@@ -8,7 +8,7 @@ from mlp_core import api_paths
 
 from .test_datasets import datasets, jsonl, upload
 from .test_endpoints import register_adapter
-from .test_evaluate_stage import container, errors, inputs, running_endpoint, tasks, validate
+from .test_evaluate_stage import container, errors, inputs, tasks, validate
 from .test_pipeline_request import BASE_MODEL, COMMIT, pipeline_request
 from .test_pipelines import (  # noqa: F401
     finish_run,
@@ -136,9 +136,8 @@ def test_the_prompts_must_be_prompt_rows(logged_in_api):
 @pytest.mark.parametrize(
     ("teacher", "message"),
     [
-        ("gpt-4.1", "is hf:…, model:… or endpoint:…"),
+        ("gpt-4.1", "is hf:… or model:…"),
         ("model:missing", "no Registered Model `missing`"),
-        ("endpoint:chat", "no Endpoint chat is running"),
     ],
 )
 def test_a_teacher_that_cannot_be_reached_is_rejected(logged_in_api, teacher, message):
@@ -185,7 +184,6 @@ def test_distill_runs_on_the_teachers_gpu_and_hands_its_dataset_to_finetune(logg
     distill, finetune = tasks(cluster)["distill"], tasks(cluster)["finetune"]
     assert distill["dependentTasks"] == ["fetch"]
     assert inputs(tasks(cluster)["fetch"])["references"] == PINNED_BASE_MODEL
-    assert inputs(distill)["teacher_url"] == ""
     step = container(cluster, "distill")
     assert step["command"] == ["mlp-stage", "distill"]
     assert step["resources"]["accelerator"]["resourceCount"] == "6"
@@ -207,7 +205,6 @@ def test_only_the_distill_step_receives_the_teachers_key(logged_in_api, cluster)
 
     assert set(tasks(cluster)) == {"distill"}
     assert "resources" not in container(cluster, "distill")
-    assert inputs(tasks(cluster)["distill"])["teacher_url"] == "https://api.openai.com/v1"
     assert received_secrets(cluster, pipeline_id) == [
         {"secretKey": "step_token", "envVar": "MLP_STEP_TOKEN"},
         {"secretKey": "teacher_api_key", "envVar": "MLP_TEACHER_API_KEY"},
@@ -215,15 +212,6 @@ def test_only_the_distill_step_receives_the_teachers_key(logged_in_api, cluster)
     assert cluster.secrets[f"pipeline-{pipeline_id}"]["teacher_api_key"] == TEACHER_API_KEY
     pipeline, _ = submitted_pipeline(cluster)
     assert TEACHER_API_KEY not in json.dumps(pipeline)
-
-
-def test_an_endpoint_teaches_through_its_service_without_a_gpu(logged_in_api, cluster):
-    running_endpoint(logged_in_api, cluster)
-
-    submit(logged_in_api, distilling(teacher="endpoint:chat"))
-
-    assert inputs(tasks(cluster)["distill"])["teacher_url"] == "http://endpoint-chat.mlp.svc:8000"
-    assert "resources" not in container(cluster, "distill")
 
 
 # What the `distill` step does: send the Distillation Dataset with the step token.
