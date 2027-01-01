@@ -1,5 +1,5 @@
 from mlp_api.endpoints.endpoint_model import find_endpoint_model
-from mlp_api.model_cache.janitor import find_cache_entry
+from mlp_api.model_cache.entries import find_cache_entry
 from mlp_core import config
 from mlp_core.pipeline_request.references import split_base_model_reference
 from mlp_core.pipeline_request.schema import PipelineRequest
@@ -56,7 +56,7 @@ def preview_downloads(state, references: list[str], token: str | None) -> dict:
 # Bytes are None when Hugging Face can't say; a benchmark's come from the catalog.
 def download(state, reference: str, token: str | None) -> dict:
     is_base_model = reference.startswith("hf:")
-    found = find_cache_entry(state.model_cache, reference)
+    found = find_cache_entry(state.object_store, reference)
     cached = found is not None and found.complete
     if cached:
         size = found.size_bytes

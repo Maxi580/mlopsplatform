@@ -6,6 +6,7 @@ from pathlib import Path
 from mlp_core import config
 from mlp_core.endpoint_spec import VllmModel
 from mlp_core.pipeline_request.schema import Performance
+from mlp_stages.object_store import download_files
 
 
 def measure_performance(
@@ -14,16 +15,16 @@ def measure_performance(
     """TTFT, inter-token latency and tokens/s by MLflow key; None if no request passed."""
     # 1. GuideLLM against the chat completions API, tokenizing its synthetic prompts as vLLM does.
     report = scratch / "guidellm.json"
-    tokenizer = {"kind": "huggingface_auto", "model": loaded.path}
-    if loaded.revision:
-        tokenizer["load_kwargs"] = {"revision": loaded.revision}
+    model = loaded.path
+    if model.startswith("s3://"):
+        model = str(download_files(model, scratch / "tokenizer", skipped_suffix=".safetensors"))
     tokens = {
         "prompt_tokens": performance.prompt_tokens,
         "output_tokens": performance.output_tokens,
     }
     spec = {
         "backend": {"kind": "openai_http", "target": url, "model": served_name},
-        "tokenizer": tokenizer,
+        "tokenizer": {"kind": "huggingface_auto", "model": model},
         "data": [{"kind": "synthetic_text", **tokens}],
         "profile": {"kind": "concurrent", "streams": performance.concurrency},
         "constraints": [{"kind": "max_requests", "count": performance.requests}],

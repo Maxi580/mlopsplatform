@@ -6,7 +6,7 @@ from mlp_api.pipelines.hugging_face import HubModel
 from mlp_core import api_paths, config
 
 from .test_endpoints import register_adapter
-from .test_model_cache import cache_benchmark
+from .test_model_cache import cache_entry
 from .test_pipeline_request import BASE_MODEL, COMMIT, pipeline_request
 from .test_pipelines import submit, submittable, submitted_pipeline  # noqa: F401
 
@@ -135,8 +135,8 @@ def test_validate_lists_each_benchmark_with_its_catalog_size(logged_in_api, hugg
     assert answer["download_bytes"] == 400 + GSM8K_BYTES
 
 
-def test_a_fetched_benchmark_is_cached_and_downloads_nothing(logged_in_api, model_cache):
-    cache_benchmark(model_cache, GSM8K, 300, days_since_use=1)
+def test_a_fetched_benchmark_is_cached_and_downloads_nothing(logged_in_api, object_store):
+    cache_entry(object_store, GSM8K, 300)
 
     answer = validate(logged_in_api, evaluating()).json()
 
@@ -170,7 +170,7 @@ def test_evaluate_serves_the_model_with_vllm_on_a_gpu_offline(logged_in_api, clu
     assert step["resources"]["accelerator"]["resourceCount"] == "6"
     for variable in ("HF_HUB_OFFLINE", "HF_DATASETS_OFFLINE"):
         assert {"name": variable, "value": "1"} in step["env"]
-    assert {"name": "HF_HOME", "value": "/model-cache"} in step["env"]
+    assert {"name": "AWS_ENDPOINT_URL", "value": "http://seaweedfs.test:8333"} in step["env"]
 
 
 def test_evaluating_a_base_model_fetches_it_first(logged_in_api, cluster):

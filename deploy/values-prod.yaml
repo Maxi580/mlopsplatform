@@ -4,7 +4,7 @@ domain: ""
 certificate: acme
 
 settings:
-  model_cache_size: 400Gi
-  object_store_size: 400Gi
+  object_store_size: 800Gi
 
+containerDiskLimit: 400Gi
 buildCacheGb: 100

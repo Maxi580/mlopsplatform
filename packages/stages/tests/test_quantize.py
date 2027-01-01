@@ -8,13 +8,12 @@ import pytest
 mlflow = pytest.importorskip("mlflow", reason="needs the gpu extra: uv sync --extra gpu")
 pytest.importorskip("datasets", reason="needs the gpu extra: uv sync --extra gpu")
 
-from mlp_stages import model_versions  # noqa: E402
 from mlp_stages.main import main  # noqa: E402
 from mlp_stages.quantize import main as quantize_main  # noqa: E402
 
 BASE_MODEL = "hf:Qwen/Qwen2.5-0.5B-Instruct@7ae557604adf67be50417f59c2c2f167def9a775"
-# Where fetch put the Base Model in the Model Cache.
-BASE_MODEL_FILES = Path("/model-cache/hub/qwen")
+# Where fetch put the Base Model in the platform bucket.
+BASE_MODEL_PREFIX = "models/hf/Qwen/Qwen2.5-0.5B-Instruct/7ae557604adf67be50417f59c2c2f167def9a775/"
 ROWS = [
     {"messages": [{"role": "user", "content": f"question {number} " * 20}]} for number in range(5)
 ]
@@ -22,12 +21,22 @@ ROWS = [
 
 class FakeModel:
     def __init__(self, path, merged_adapter=None):
-        self.path, self.merged_adapter = Path(path), merged_adapter
+        # The file telling which model was loaded from the path, and which Adapter.
+        self.source, self.merged_adapter = source_of(path), merged_adapter
         self.config = SimpleNamespace(model_type="qwen2")
 
     def save_pretrained(self, directory, save_compressed):
         Path(directory).mkdir(parents=True)
         (Path(directory) / "config.json").write_text(json.dumps({"compressed": save_compressed}))
+
+
+def source_of(directory) -> str:
+    return (Path(directory) / "source").read_text()
+
+
+def merged(model: FakeModel, adapter: str) -> FakeModel:
+    model.merged_adapter = adapter
+    return model
 
 
 class FakeTokenizer:
@@ -44,24 +53,18 @@ class FakeTokenizer:
 
 
 class FakeMlflow:
-    """The registry, whose Model Versions download where asked, and the step's Run."""
+    """The registry, whose Model Versions lie in the mlflow bucket, and the step's Run."""
 
     def __init__(self):
         self.versions = {}
         self.registered = []
-        # `models:/<name>/<version>` -> where its files were downloaded.
-        self.downloads = {}
 
     def __call__(self):
         return self
 
     def get_model_version(self, name, version):
-        return SimpleNamespace(tags=self.versions[(name, int(version))])
-
-    def download_artifacts(self, uri, dst_path):
-        self.downloads[uri] = Path(dst_path)
-        Path(dst_path).mkdir(parents=True)
-        return dst_path
+        tags = self.versions[(name, int(version))]
+        return SimpleNamespace(tags=tags, source=f"mlflow-artifacts:/{name}/{version}")
 
     def log_artifacts(self, run_id, directory, path):
         self.logged = sorted(file.name for file in Path(directory).iterdir())
@@ -78,7 +81,7 @@ class FakeMlflow:
 
 
 @pytest.fixture
-def step(monkeypatch, tmp_path):
+def step(monkeypatch, tmp_path, s3):
     """Runs `mlp-stage quantize`, with fakes for transformers, PEFT, llm-compressor and MLflow."""
     fakes = SimpleNamespace(mlflow=FakeMlflow(), oneshot={})
     libraries = {
@@ -93,7 +96,7 @@ def step(monkeypatch, tmp_path):
         "peft": {
             "PeftModel": SimpleNamespace(
                 from_pretrained=lambda model, adapter: SimpleNamespace(
-                    merge_and_unload=lambda: FakeModel(model.path, merged_adapter=Path(adapter))
+                    merge_and_unload=lambda: merged(model, source_of(adapter))
                 )
             )
         },
@@ -104,10 +107,9 @@ def step(monkeypatch, tmp_path):
         module.__dict__.update(attributes)
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.setattr(mlflow, "MlflowClient", fakes.mlflow)
-    monkeypatch.setattr(mlflow.artifacts, "download_artifacts", fakes.mlflow.download_artifacts)
-    monkeypatch.setattr(
-        model_versions, "snapshot_download", lambda repo, revision: BASE_MODEL_FILES
-    )
+    s3.buckets["platform"][f"{BASE_MODEL_PREFIX}source"] = b"base model"
+    for version in (1, 2):
+        s3.buckets["mlflow"][f"qwen-sft/{version}/source"] = f"version {version}".encode()
 
     def download_dataset_version(reference, directory):
         path = directory / "calibration.jsonl"
@@ -145,8 +147,7 @@ def test_an_adapter_is_merged_into_its_base_then_quantized_and_registered_as_ful
 
     assert registered == "model:qwen-sft@3"
     merged = step.oneshot["model"]
-    assert merged.path == BASE_MODEL_FILES
-    assert merged.merged_adapter == step.mlflow.downloads["models:/qwen-sft/1"]
+    assert (merged.source, merged.merged_adapter) == ("base model", "version 1")
     assert "dataset" not in step.oneshot
     assert modifiers(step) == {
         "QuantizationModifier": {
@@ -191,7 +192,7 @@ def test_the_output_of_finetune_is_the_model_version_kfp_hands_over(step):
 
     step.run("@finetune", finetuned="model:qwen-sft@2")
 
-    assert step.oneshot["model"].path == step.mlflow.downloads["models:/qwen-sft/2"]
+    assert step.oneshot["model"].source == "version 2"
     [(_, tags)] = step.mlflow.registered
     assert (tags["parent"], tags["tool_parser"]) == ("model:qwen-sft@2", "none")
 

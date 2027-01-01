@@ -91,8 +91,6 @@ spec:
               value: {{ .Values.images.gpu }}:{{ .Values.images.tag }}
             - name: TRAINER_UNSLOTH_IMAGE
               value: {{ .Values.images.trainerUnsloth }}:{{ .Values.images.tag }}
-            - name: MODEL_CACHE_PVC
-              value: {{ .Values.modelCachePvc }}
             # Where a Pipeline's `distill` and `sweep` steps report to the API, inside the cluster.
             - name: API_URL
               value: http://api.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ports.api }}
@@ -102,33 +100,22 @@ spec:
             # Where the API loads and stops Harnesses.
             - name: RUNNER_URL
               value: http://runner.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ports.runner }}
-            # Endpoints run in this namespace, mount the Model Cache and have URLs under the domain.
+            # Endpoints run in this namespace and have URLs under the domain.
             - name: PLATFORM_NAMESPACE
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
             - name: DOMAIN
               value: {{ .Values.domain }}
-            - name: MODEL_CACHE_HOST_PATH
-              value: {{ .Values.modelCacheHostPath }}
             # GPU steps and Endpoints wait for their GPUs in this Kueue queue.
             - name: GPU_QUEUE
               value: {{ .Values.gpuQueue }}
             # Where each machine's reporter answers what its GPUs report.
             - name: GPU_REPORTER_PORT
               value: {{ .Values.ports.gpuReporter | quote }}
-          # The janitor lists and evicts Base Models where the steps' HF_HOME puts them.
-          volumeMounts:
-            - name: model-cache
-              mountPath: /model-cache
           ports:
             - containerPort: {{ .Values.ports.api }}
           readinessProbe:
             httpGet:
               path: /health
               port: {{ .Values.ports.api }}
-      volumes:
-        - name: model-cache
-          hostPath:
-            path: {{ .Values.modelCacheHostPath }}
-            type: DirectoryOrCreate

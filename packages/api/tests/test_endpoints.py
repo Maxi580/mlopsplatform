@@ -8,12 +8,13 @@ from mlp_api.models.mlflow import ModelVersion
 from mlp_api.pipelines.hugging_face import HubModel
 from mlp_core import api_paths, config
 
-from .test_model_cache import cache_base_model, cached, free
+from .test_model_cache import cache_entry, cached, free
 from .test_models import delete
 
 QWEN = "Qwen/Qwen3-0.6B"
 COMMIT = "a" * 40
 PINNED_QWEN = f"hf:{QWEN}@{COMMIT}"
+STREAMED_QWEN = f"s3://platform/models/hf/{QWEN}/{COMMIT}/"
 
 
 @pytest.fixture
@@ -21,10 +22,13 @@ def qwen_on_the_hub(logged_in_api, hugging_face):
     hugging_face.models[QWEN] = HubModel(commit=COMMIT, needs_remote_code=False, model_type="qwen3")
 
 
+FULL_WEIGHTS = {"config.json": b"{}", "model.safetensors": b"weights"}
+
+
 def register(model_registry, object_store, name, tags, files=None) -> str:
     """Version 1 of the Registered Model, its files in the mlflow bucket; returns their prefix."""
     prefix = f"1/run-{name}/artifacts/model/"
-    for file, content in (files or {"model.safetensors": b"weights"}).items():
+    for file, content in (files or FULL_WEIGHTS).items():
         object_store.buckets["mlflow"][prefix + file] = content
     model_registry.versions.append(ModelVersion(name, 1, tags, prefix))
     return prefix
@@ -75,7 +79,7 @@ def reconcile(api):
     reconcile_endpoints(api.app.state)
 
 
-def test_an_endpoint_for_a_base_model_fetches_it_and_serves_it_offline_from_the_model_cache(
+def test_an_endpoint_for_a_base_model_fetches_it_and_streams_it_from_the_object_store(
     logged_in_api, qwen_on_the_hub, cluster
 ):
     response = start(logged_in_api, f"hf:{QWEN}")
@@ -84,16 +88,33 @@ def test_an_endpoint_for_a_base_model_fetches_it_and_serves_it_offline_from_the_
     started = response.json()
     assert (started["name"], started["status"]) == ("chat", "pending")
     assert started["model"] == PINNED_QWEN
-    assert init_commands(cluster) == [["mlp-stage", "fetch", "200Gi", PINNED_QWEN]]
-    assert vllm_args(cluster)[:3] == [QWEN, "--served-model-name", "chat"]
-    assert contains(vllm_args(cluster), ["--revision", COMMIT])
+    assert init_commands(cluster) == [["mlp-stage", "fetch", "300Gi", PINNED_QWEN]]
+    assert vllm_args(cluster)[:3] == [STREAMED_QWEN, "--served-model-name", "chat"]
+    assert contains(vllm_args(cluster), ["--load-format", "runai_streamer"])
     [vllm] = pod(cluster)["containers"]
     assert vllm["image"] == "mlp-gpu:test"
     assert vllm["resources"]["limits"] == {"nvidia.com/gpu": 6}
     assert {"name": "HF_HUB_OFFLINE", "value": "1"} in vllm["env"]
+    assert {"name": "AWS_ENDPOINT_URL", "value": "http://seaweedfs.test:8333"} in vllm["env"]
 
 
-def test_an_endpoint_for_full_weights_downloads_the_model_version(
+def test_a_base_model_vllm_cannot_stream_is_copied_to_the_pods_disk(
+    logged_in_api, hugging_face, cluster
+):
+    hugging_face.models[QWEN] = HubModel(COMMIT, needs_remote_code=False, streamable=False)
+
+    response = start(logged_in_api)
+
+    assert response.status_code == 201, response.text
+    assert init_commands(cluster) == [
+        ["mlp-stage", "fetch", "300Gi", PINNED_QWEN],
+        ["mlp-stage", "download", f"{STREAMED_QWEN}=/models/weights"],
+    ]
+    assert vllm_args(cluster)[0] == "/models/weights"
+    assert "--load-format" not in vllm_args(cluster)
+
+
+def test_an_endpoint_for_full_weights_streams_the_model_version(
     logged_in_api, cluster, model_registry, object_store
 ):
     tags = {"weights": "full", "tool_parser": "mistral"}
@@ -103,11 +124,8 @@ def test_an_endpoint_for_full_weights_downloads_the_model_version(
 
     assert response.status_code == 201, response.text
     assert response.json()["model"] == "model:my-model@1"
-    assert init_commands(cluster) == [
-        ["mlp-stage", "download", f"s3://mlflow/{prefix}=/models/weights"]
-    ]
-    assert vllm_args(cluster)[0] == "/models/weights"
-    assert "--revision" not in vllm_args(cluster)
+    assert init_commands(cluster) == []
+    assert vllm_args(cluster)[0] == f"s3://mlflow/{prefix}"
     assert contains(vllm_args(cluster), ["--tool-call-parser", "mistral"])
 
 
@@ -143,11 +161,11 @@ def test_an_adapter_is_served_on_its_base_model_under_the_endpoint_name(
 
     assert response.status_code == 201, response.text
     assert init_commands(cluster) == [
-        ["mlp-stage", "fetch", "200Gi", PINNED_QWEN],
+        ["mlp-stage", "fetch", "300Gi", PINNED_QWEN],
         ["mlp-stage", "download", f"s3://mlflow/{prefix}=/models/adapter"],
     ]
     args = vllm_args(cluster)
-    assert args[:3] == [QWEN, "--served-model-name", "chat-base"]
+    assert args[:3] == [STREAMED_QWEN, "--served-model-name", "chat-base"]
     assert contains(args, ["--lora-modules", "chat=/models/adapter"])
     # vLLM takes only some ranks, so the Adapter's 12 needs the next one up.
     assert contains(args, ["--max-lora-rank", "16"])
@@ -155,10 +173,12 @@ def test_an_adapter_is_served_on_its_base_model_under_the_endpoint_name(
     assert contains(args, ["--tool-call-parser", "hermes"])
 
 
-def test_an_adapter_on_full_weights_downloads_both(
+def test_an_adapter_on_4_bit_weights_downloads_both(
     logged_in_api, cluster, model_registry, object_store
 ):
-    base = register(model_registry, object_store, "my-model", {"weights": "full"})
+    quantized = json.dumps({"quantization_config": {"quant_method": "bitsandbytes"}})
+    files = {**FULL_WEIGHTS, "config.json": quantized.encode()}
+    base = register(model_registry, object_store, "my-model", {"weights": "full"}, files)
     adapter = register_adapter(
         model_registry, object_store, "my-sft", "model:my-model@1", tool_parser="none"
     )
@@ -755,9 +775,9 @@ def test_a_served_model_version_cannot_be_deleted_until_its_endpoint_stops(
 
 
 def test_the_base_model_of_a_served_adapter_stays_in_the_model_cache(
-    logged_in_api, qwen_on_the_hub, cluster, model_registry, object_store, model_cache
+    logged_in_api, qwen_on_the_hub, cluster, model_registry, object_store
 ):
-    cache_base_model(model_cache, PINNED_QWEN, 100, days_since_use=1)
+    cache_entry(object_store, PINNED_QWEN, 100)
     register_adapter(model_registry, object_store, "qwen-sft", PINNED_QWEN)
     start(logged_in_api, "model:qwen-sft@1")
 

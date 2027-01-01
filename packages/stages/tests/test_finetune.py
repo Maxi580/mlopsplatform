@@ -5,6 +5,8 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
+from mlp_core import config
+
 
 # Unsloth must be imported before these, so only the backend chosen by the request imports them.
 @pytest.mark.parametrize("step", ["mlp_stages.finetune.main", "mlp_stages.sweep.main"])
@@ -121,3 +123,23 @@ def test_a_due_checkpoint_is_saved_and_uploaded(monkeypatch):
 
     assert control.should_save
     assert len(uploaded) == 1
+
+
+def test_the_newest_whole_checkpoint_replaces_the_one_before_it_and_is_resumed(tmp_path, s3):
+    pytest.importorskip("transformers", reason="needs a trainer extra, e.g. uv sync --extra gpu")
+    from mlp_stages.finetune import checkpoints
+
+    for step in (10, 20):
+        directory = tmp_path / f"checkpoint-{step}"
+        directory.mkdir()
+        (directory / config.CHECKPOINT_COMPLETE_FILE).write_text("{}")
+        (directory / "weights").write_text(f"step {step}")
+        checkpoints.upload_checkpoint(directory, "checkpoints/7/0/")
+    # One whose upload was cut off.
+    s3.buckets["platform"]["checkpoints/7/0/checkpoint-30/weights"] = b"half"
+
+    resumed = checkpoints.download_checkpoint("checkpoints/7/0/", tmp_path / "resume")
+
+    assert resumed == tmp_path / "resume" / "checkpoint-20"
+    assert (resumed / "weights").read_text() == "step 20"
+    assert not checkpoints.checkpoint_keys("checkpoints/7/0/checkpoint-10/")

@@ -7,11 +7,10 @@ import pytest
 
 mlflow = pytest.importorskip("mlflow", reason="needs the gpu extra: uv sync --extra gpu")
 
-from mlp_stages import model_versions  # noqa: E402
 from mlp_stages.main import main  # noqa: E402
 from mlp_stages.speculate import main as speculate_main  # noqa: E402
 
-from .test_quantize import BASE_MODEL, FakeMlflow  # noqa: E402
+from .test_quantize import BASE_MODEL, BASE_MODEL_PREFIX, FakeMlflow  # noqa: E402
 
 ROWS = [
     {"messages": [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello"}]},
@@ -38,23 +37,13 @@ class FakeRun(FakeMlflow):
 
 
 @pytest.fixture
-def step(monkeypatch, tmp_path):
+def step(monkeypatch, tmp_path, s3):
     """Runs `mlp-stage speculate`, with fakes for vLLM, `speculators` and MLflow."""
     fakes = FakeRun()
     fakes.commands, fakes.vllm = [], []
-    verifier_files = tmp_path / "verifier"
-    verifier_files.mkdir()
-    (verifier_files / "config.json").write_text(json.dumps({"num_hidden_layers": 24}))
+    s3.buckets["platform"][f"{BASE_MODEL_PREFIX}config.json"] = b'{"num_hidden_layers": 24}'
+    s3.buckets["mlflow"]["qwen-sft/2/config.json"] = b'{"num_hidden_layers": 36}'
     monkeypatch.setattr(mlflow, "MlflowClient", fakes)
-
-    def download_artifacts(uri, dst_path):
-        (Path(fakes.download_artifacts(uri, dst_path)) / "config.json").write_text(
-            json.dumps({"num_hidden_layers": 24})
-        )
-        return dst_path
-
-    monkeypatch.setattr(mlflow.artifacts, "download_artifacts", download_artifacts)
-    monkeypatch.setattr(model_versions, "snapshot_download", lambda repo, revision: verifier_files)
 
     @contextmanager
     def running_vllm(args):
@@ -176,6 +165,8 @@ def test_the_output_of_quantize_is_the_verifier_kfp_hands_over(step):
 
     step.run("@quantize", handed=("model:qwen-sft@1", "model:qwen-sft@2", ""))
 
-    assert "models:/qwen-sft/2" in step.downloads
+    extraction = json.loads(flag(step.vllm[0], "--speculative-config"))
+    layers = extraction["draft_model_config"]["hf_config"]["eagle_aux_hidden_state_layer_ids"]
+    assert layers[-1] == 36
     [(_, tags)] = step.registered
     assert tags["verifier"] == "model:qwen-sft@2"

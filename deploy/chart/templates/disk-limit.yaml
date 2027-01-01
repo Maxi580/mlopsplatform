@@ -1,0 +1,17 @@
+# For steps and Endpoints, as Kubeflow's SDK can't set it on a step; every other container of the two
+# namespaces gets it too. Without a request of zero, Kubernetes would reserve the limit for each.
+{{- range list .Release.Namespace .Values.namespaces.kubeflow }}
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: disk
+  namespace: {{ . }}
+spec:
+  limits:
+    - type: Container
+      default:
+        ephemeral-storage: {{ $.Values.containerDiskLimit }}
+      defaultRequest:
+        ephemeral-storage: "0"
+{{- end }}

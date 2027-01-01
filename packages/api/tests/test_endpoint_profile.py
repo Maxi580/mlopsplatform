@@ -103,6 +103,7 @@ def test_full_weights_count_the_parameters_in_their_safetensors_headers(
     logged_in_api, cluster, model_registry, object_store
 ):
     files = {
+        "config.json": b"{}",
         "model-00001-of-00002.safetensors": safetensors(embed=[100, 8], norm=[8]),
         "model-00002-of-00002.safetensors": safetensors(head=[8, 100]),
     }
@@ -132,7 +133,7 @@ def test_an_adapter_counts_as_its_base_and_a_quantized_model_as_its_parent(
         object_store,
         "small",
         {"weights": "full", "quantization": "w4a16", "parent": PINNED_QWEN},
-        {"model.safetensors": safetensors(packed=[10, 10])},
+        {"config.json": b"{}", "model.safetensors": safetensors(packed=[10, 10])},
     )
 
     start(logged_in_api, "model:lora", name="lora")

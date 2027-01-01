@@ -10,7 +10,7 @@ def endpoint_manifests(
     spec: EndpointSpec,
     model: EndpointModel,
     gpu_request: int,
-    model_cache_size: str,
+    object_store_size: str,
     environment: EndpointEnvironment,
     traces_experiment_id: str | None,
     routed: bool = True,
@@ -21,10 +21,11 @@ def endpoint_manifests(
     metadata = {"name": object_name, "namespace": environment.namespace, "labels": labels}
     # Kueue starts the Deployment's pod once its GPU Share fits.
     queued = {**metadata, "labels": {**labels, config.QUEUE_NAME_LABEL: environment.gpu_queue}}
-    model_cache = {"name": "model-cache", "mountPath": config.MODEL_CACHE_PATH}
+    store_env = object_store_env(environment)
     models = {"name": "models", "mountPath": config.ENDPOINT_MODEL_DIRECTORY}
 
-    # 1. Before vLLM starts: the Base Models into the Model Cache, and the Model Version files.
+    # 1. Before vLLM starts: the Base Models into the Model Cache, and what vLLM can't
+    # stream onto the pod's disk.
     init_containers = []
     if model.base_models:
         references = ",".join(model.base_models)
@@ -32,30 +33,25 @@ def endpoint_manifests(
             {
                 "name": "fetch",
                 "image": environment.gpu_image,
-                "command": ["mlp-stage", "fetch", model_cache_size, references],
-                "env": [{"name": "HF_HOME", "value": config.MODEL_CACHE_PATH}],
-                "volumeMounts": [model_cache],
+                "command": ["mlp-stage", "fetch", object_store_size, references],
+                "env": store_env,
             }
         )
     if model.downloads:
         files = [f"{source}={directory}" for source, directory in model.downloads.items()]
-        keys = config.PLATFORM_OBJECT_STORE_SECRET_ENV_VARS.items()
         init_containers.append(
             {
                 "name": "download",
                 "image": environment.gpu_image,
                 "command": ["mlp-stage", "download", *files],
-                "env": [
-                    {"name": "S3_ENDPOINT_URL", "value": environment.object_store_url},
-                    *(secret_env(variable, key) for key, variable in keys),
-                ],
+                "env": store_env,
                 "volumeMounts": [models],
             }
         )
 
     # 2. vLLM, offline, on its GPU Share; it reports ready once the model is loaded.
     args = vllm_args(spec, model.vllm, name, spec.speculative)
-    env = {"HF_HOME": config.MODEL_CACHE_PATH, "HF_HUB_OFFLINE": "1"}
+    env = {"HF_HUB_OFFLINE": "1"}
     if traces_experiment_id is not None:
         args.append(f"--otlp-traces-endpoint={environment.mlflow_url}{config.REQUEST_TRACES_PATH}")
         header = f"{config.REQUEST_TRACES_EXPERIMENT_HEADER}={traces_experiment_id}"
@@ -69,11 +65,11 @@ def endpoint_manifests(
         "image": environment.gpu_image,
         "command": ["vllm", "serve"],
         "args": args,
-        "env": [{"name": variable, "value": value} for variable, value in env.items()],
+        "env": [*plain_env(env), *store_env],
         "ports": [{"containerPort": config.VLLM_PORT}],
         "resources": {"limits": {config.GPU_RESOURCE: gpu_request}},
         "readinessProbe": {"httpGet": {"path": "/health", "port": config.VLLM_PORT}},
-        "volumeMounts": [model_cache, models, {"name": "shm", "mountPath": "/dev/shm"}],
+        "volumeMounts": [models, {"name": "shm", "mountPath": "/dev/shm"}],
     }
     deployment = {
         "apiVersion": "apps/v1",
@@ -90,13 +86,6 @@ def endpoint_manifests(
                     "initContainers": init_containers,
                     "containers": [vllm],
                     "volumes": [
-                        {
-                            "name": "model-cache",
-                            "hostPath": {
-                                "path": environment.model_cache_host_path,
-                                "type": "DirectoryOrCreate",
-                            },
-                        },
                         {"name": "models", "emptyDir": {}},
                         # vLLM's workers share tensors through it.
                         {"name": "shm", "emptyDir": {"medium": "Memory"}},
@@ -141,6 +130,21 @@ def endpoint_manifests(
         },
     }
     return {"deployment": deployment, "service": service, **({"route": route} if routed else {})}
+
+
+def object_store_env(environment: EndpointEnvironment) -> list[dict]:
+    """What fetch, download and vLLM's streamer reach the object store with."""
+    values = {
+        "AWS_ENDPOINT_URL": environment.object_store_url,
+        "S3_BUCKET": environment.object_store_bucket,
+        **config.STREAMER_ENV,
+    }
+    keys = config.PLATFORM_OBJECT_STORE_SECRET_ENV_VARS.items()
+    return [*plain_env(values), *(secret_env(variable, key) for key, variable in keys)]
+
+
+def plain_env(values: dict[str, str]) -> list[dict]:
+    return [{"name": variable, "value": value} for variable, value in values.items()]
 
 
 def secret_env(variable: str, key: str) -> dict:

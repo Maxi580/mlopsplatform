@@ -495,8 +495,6 @@ SECRET_ENV_VARS = {
 }
 # How long a step waits for the API, e.g. to register its Dataset.
 STEP_REQUEST_TIMEOUT = timedelta(minutes=5)
-# Where steps mount the Model Cache; the Hugging Face cache lives inside it.
-MODEL_CACHE_PATH = "/model-cache"
 # The Kubernetes resource the NVIDIA device plugin offers GPUs, or their slices, as.
 GPU_RESOURCE = "nvidia.com/gpu"
 # Kueue admits a pod or Deployment with this label once it fits the queue's quota.
@@ -506,6 +504,13 @@ OBJECT_STORE_SECRET = "mlpipeline-minio-artifact"
 OBJECT_STORE_SECRET_ENV_VARS = {
     "accesskey": "AWS_ACCESS_KEY_ID",
     "secretkey": "AWS_SECRET_ACCESS_KEY",
+}
+# How vLLM streams weights from SeaweedFS: the bucket in the path, not in the host name, without
+# looking for AWS's own credentials, and with at most 8 GiB of the memory a GPU may share.
+STREAMER_ENV = {
+    "RUNAI_STREAMER_S3_USE_VIRTUAL_ADDRESSING": "0",
+    "AWS_EC2_METADATA_DISABLED": "true",
+    "RUNAI_STREAMER_MEMORY_LIMIT": str(8 * 2**30),
 }
 
 # API
@@ -1034,12 +1039,25 @@ BASE_MODEL_SEARCH_SCAN = 100
 BASE_MODEL_SEARCH_RESULTS = 20
 
 # Model Cache
-# Where the Model Cache holds Base Models: the Hugging Face cache, HF_HOME/hub.
-HUB_DIRECTORY = "hub"
+# Where the Model Cache lies in the platform bucket: Base Models under `<org>/<name>/<commit>/`,
+# benchmarks under `<harness>/<task>/`.
+BASE_MODELS_PREFIX = "models/hf/"
+BENCHMARKS_PREFIX = "benchmarks/"
+# Uploaded last, so an entry holding it arrived whole.
+FETCHED_MARKER = "fetched"
+# Where repos keep a second copy of their weights.
+SECOND_WEIGHTS = ("original/*", "consolidated*")
+# Entries expire by their upload, not their last use, so fetch renews older ones.
+CACHE_ENTRY_RENEWAL_AGE = timedelta(days=20)
 # What a Model Cache entry holds, by its kind.
 CACHE_ENTRY_KINDS = {"base_model": "Base Model", "benchmark": "Benchmark"}
-# How often the janitor evicts Base Models past the high-water mark; submits also make room.
-EVICTION_INTERVAL = timedelta(minutes=10)
+
+# Expiry
+# Bucket -> the days until the object store deletes a file, by the start of its key; files under
+# no other prefix stay.
+KUBEFLOW_BUCKET = "mlpipeline"
+KUBEFLOW_EXPIRY_DAYS = {"": 30}
+PLATFORM_EXPIRY_DAYS = {CHECKPOINTS_PREFIX: 14, BASE_MODELS_PREFIX: 30, BENCHMARKS_PREFIX: 30}
 
 # Registered Models
 # Model Versions per page of an MLflow registry search.
@@ -1135,8 +1153,8 @@ BENCHMARKS = {
         "licence": "ODC-BY",
         "size_bytes": 64_001_903,
     },
-    # Run by BFCL, whose datasets ship inside its package, so fetch leaves nothing in the Model
-    # Cache. Its web search and memory categories need outside services, so they aren't listed.
+    # Run by BFCL, whose datasets ship inside its package, so fetch downloads nothing. Its web
+    # search and memory categories need outside services, so they aren't listed.
     "bfcl:simple_python": {
         "category": "tool calling",
         "description": "One call to the one Python function offered, with the right arguments.",
@@ -1207,10 +1225,11 @@ BENCHMARKS = {
 # EvalScope and BFCL pin libraries that clash with vLLM's, so each has an environment of its own.
 EVALSCOPE_PYTHON = "/opt/evalscope/bin/python"
 BFCL_PYTHON = "/opt/bfcl/bin/python"
-# Where the Model Cache holds benchmark datasets, under `<harness>/<task>/`.
-BENCHMARKS_DIRECTORY = "benchmarks"
-# Written into a benchmark's directory once fetch downloaded all its datasets.
-BENCHMARK_FETCHED_MARKER = "fetched"
+# Where fetch and `evaluate` hold benchmark data, under `<harness>/<task>/`: the same path in both,
+# as harnesses may note absolute ones.
+BENCHMARKS_PATH = "/tmp/benchmarks"
+# A benchmark's data in the Model Cache: one file, as its caches link between their files.
+BENCHMARK_ARCHIVE = "data.tar"
 # Requests a harness sends to vLLM at once.
 EVALUATE_CONCURRENT_REQUESTS = 16
 # How often `evaluate` checks whether its vLLM is ready.

@@ -2,7 +2,6 @@ import os
 import threading
 from collections import defaultdict
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI
 from sqlalchemy import create_engine
@@ -29,7 +28,6 @@ from mlp_api.auth.session import require_login
 from mlp_api.harnesses.registry import seed_built_in_harnesses
 from mlp_api.harnesses.runner import Runner
 from mlp_api.judge.judging import judge_forever
-from mlp_api.model_cache.janitor import evict_forever
 from mlp_api.models.mlflow import MLflow
 from mlp_api.pipelines.cluster import Cluster
 from mlp_api.pipelines.hugging_face import HuggingFace
@@ -61,14 +59,12 @@ async def lifespan(app: FastAPI):
     app.state.judgments = {}
     app.state.endpoint_history_trimmed_at = None
     app.state.cluster = Cluster()
-    # Where steps put Base Models (HF_HOME) and benchmarks, mounted at the same path.
-    app.state.model_cache = Path(config.MODEL_CACHE_PATH)
     app.state.engine = create_engine(os.environ["DATABASE_URL"])
     metadata.create_all(app.state.engine)
     fail_unsubmitted_pipelines(app.state.engine)
     seed_built_in_harnesses(app.state.engine)
     stop = threading.Event()
-    for loop in (reconcile_forever, evict_forever, judge_forever):
+    for loop in (reconcile_forever, judge_forever):
         threading.Thread(target=loop, args=(app.state, stop), daemon=True).start()
     yield
     stop.set()

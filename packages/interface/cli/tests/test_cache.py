@@ -15,18 +15,23 @@ def mlp_cache(*args):
     return CliRunner().invoke(app, ["cache", *args])
 
 
-def test_cache_lists_base_models_and_benchmarks_with_sizes_and_last_use(logged_in, fake_api):
-    used = "2026-10-01T08:30:00+00:00"
+def test_cache_lists_base_models_and_benchmarks_with_sizes_and_download_dates(logged_in, fake_api):
+    fetched = "2026-10-01T08:30:00+00:00"
     entries = [
-        {"kind": "base_model", "reference": REFERENCE, "size_bytes": 1234, "last_used": used},
-        {"kind": "benchmark", "reference": "lm_eval:gsm8k", "size_bytes": 66, "last_used": used},
+        {"kind": "base_model", "reference": REFERENCE, "size_bytes": 1234, "fetched_at": fetched},
+        {
+            "kind": "benchmark",
+            "reference": "lm_eval:gsm8k",
+            "size_bytes": 66,
+            "fetched_at": fetched,
+        },
     ]
-    fake_api.answers[api_paths.MODEL_CACHE] = (200, {"entries": entries, "capacity_bytes": 10_000})
+    fake_api.answers[api_paths.MODEL_CACHE] = (200, entries)
 
     result = mlp_cache()
 
     assert result.exit_code == 0, result.output
-    assert "1,300 of 10,000 bytes used" in result.output
+    assert "1,300 bytes used" in result.output
     base_model, benchmark = result.output.splitlines()[2:4]
     for text in ("Base Model", REFERENCE, "1,234 bytes", "2026-10-01 08:30"):
         assert text in base_model

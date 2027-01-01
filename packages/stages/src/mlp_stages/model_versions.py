@@ -1,16 +1,18 @@
+import os
 from pathlib import Path
 
 import mlflow
-from huggingface_hub import snapshot_download
 from mlflow.exceptions import MlflowException
 
 from mlp_core import config
+from mlp_core.model_files import artifact_prefix
 from mlp_core.pipeline_request.references import (
+    cache_prefix,
     model_reference,
-    split_base_model_reference,
     split_model_reference,
 )
 from mlp_core.pipeline_request.schema import PipelineRequest
+from mlp_stages.object_store import download_files, platform_location
 
 
 def model_with_adapter(reference: str, scratch: Path) -> tuple[str, Path, Path | None]:
@@ -26,14 +28,17 @@ def model_with_adapter(reference: str, scratch: Path) -> tuple[str, Path, Path |
 
 
 def model_files(reference: str, destination: Path) -> Path:
-    """Where the `hf:` or `model:` Reference's files lie: the Model Cache, or a download."""
+    """The destination, holding the `hf:` or `model:` Reference's files once downloaded."""
+    return download_files(model_location(reference), destination)
+
+
+def model_location(reference: str) -> str:
+    """Where the model's files lie in the object store: the Model Cache or MLflow's bucket."""
     if reference.startswith("hf:"):
-        repo, commit = split_base_model_reference(reference)
-        # fetch put it in the Model Cache; offline, this only finds it there.
-        return Path(snapshot_download(repo, revision=commit))
+        return platform_location(cache_prefix(reference))
     name, version = split_model_reference(reference)
-    uri = f"models:/{name}/{version}"
-    return Path(mlflow.artifacts.download_artifacts(uri, dst_path=str(destination)))
+    source = mlflow.MlflowClient().get_model_version(name, str(version)).source
+    return f"s3://{os.environ['MLFLOW_BUCKET']}/{artifact_prefix(source)}"
 
 
 def model_version_tags(reference: str) -> dict[str, str]:

@@ -14,8 +14,8 @@ def test_storage_shows_usage_per_bucket_against_the_object_store_size(logged_in_
             {"name": "mlpipeline", "size_bytes": 20},
             {"name": "platform", "size_bytes": 0},
         ],
-        # object_store_size from the settings ConfigMap, 100Gi in the test settings.
-        "capacity_bytes": 100 * 2**30,
+        # object_store_size from the settings ConfigMap, 300Gi in the test settings.
+        "capacity_bytes": 300 * 2**30,
     }
 
 

@@ -10,12 +10,10 @@ pytest.importorskip("optuna", reason="needs optuna: uv sync")
 pytest.importorskip("datasets", reason="needs the gpu extra: uv sync --extra gpu")
 mlflow = pytest.importorskip("mlflow", reason="needs the gpu extra: uv sync --extra gpu")
 
-from mlp_stages import model_versions  # noqa: E402
 from mlp_stages.main import main  # noqa: E402
 from mlp_stages.sweep import main as sweep_main  # noqa: E402
 
 BASE_MODEL = "hf:Qwen/Qwen2.5-0.5B-Instruct@7ae557604adf67be50417f59c2c2f167def9a775"
-BASE_MODEL_FILES = Path("/model-cache/hub/qwen")
 ROWS = [{"prompt": f"question {number}", "completion": "answer"} for number in range(10)]
 SETTINGS = {
     "learning_rate": 1e-4,
@@ -83,12 +81,12 @@ class FakeMlflow:
 
 
 @pytest.fixture
-def step(monkeypatch, tmp_path):
+def step(monkeypatch, tmp_path, s3):
     """Runs `mlp-stage sweep` with a fake backend, MLflow and API."""
     fakes = SimpleNamespace(mlflow=FakeMlflow(), trainers=[], reports=[])
 
     def build_trainer(model, phase, tokenizer, dataset, output, adapter, teacher, eval_dataset):
-        assert (model, adapter, teacher) == (BASE_MODEL_FILES, None, None)
+        assert (adapter, teacher) == (None, None)
         fakes.trainers.append(FakeTrainer(phase, dataset, eval_dataset, output))
         return fakes.trainers[-1]
 
@@ -101,9 +99,6 @@ def step(monkeypatch, tmp_path):
     monkeypatch.setattr(mlflow, "MlflowClient", fakes.mlflow)
     for name in ("start_run", "log_params", "log_metric"):
         monkeypatch.setattr(mlflow, name, getattr(fakes.mlflow, name))
-    monkeypatch.setattr(
-        model_versions, "snapshot_download", lambda repo, revision: BASE_MODEL_FILES
-    )
 
     def download_dataset_version(reference, directory):
         path = directory / "rows.jsonl"

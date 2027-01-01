@@ -30,14 +30,11 @@ export type Checkpoint = {
   size_bytes: number;
 };
 
-export type ModelCache = {
-  entries: {
-    kind: "base_model" | "benchmark";
-    reference: string;
-    size_bytes: number;
-    last_used: string;
-  }[];
-  capacity_bytes: number;
+export type CacheEntry = {
+  kind: "base_model" | "benchmark";
+  reference: string;
+  size_bytes: number;
+  fetched_at: string;
 };
 
 export type ModelVersionFile = { path: string; size_bytes: number; url: string };

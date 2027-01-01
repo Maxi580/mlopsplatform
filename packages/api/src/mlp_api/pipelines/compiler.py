@@ -18,9 +18,9 @@ class StepEnvironment:
     # Runs every step but training on the `unsloth` backend.
     gpu_image: str
     trainer_unsloth_image: str
-    model_cache_pvc: str
     object_store_url: str
     object_store_bucket: str
+    artifact_bucket: str
     # How the `distill` and `sweep` steps reach the API inside the cluster.
     api_url: str
     sandbox_url: str
@@ -32,9 +32,9 @@ class StepEnvironment:
         return cls(
             gpu_image=os.environ["GPU_IMAGE"],
             trainer_unsloth_image=os.environ["TRAINER_UNSLOTH_IMAGE"],
-            model_cache_pvc=os.environ["MODEL_CACHE_PVC"],
             object_store_url=os.environ["S3_ENDPOINT_URL"],
             object_store_bucket=os.environ["S3_BUCKET"],
+            artifact_bucket=os.environ["MLFLOW_BUCKET"],
             api_url=os.environ["API_URL"],
             sandbox_url=os.environ["SANDBOX_URL"],
             gpu_queue=os.environ["GPU_QUEUE"],
@@ -139,15 +139,15 @@ def evaluated_request(request: PipelineRequest, resume: Resume) -> PipelineReque
 
 def fetch_step(references: list[str], steps: StepEnvironment, settings: Settings):
     @dsl.container_component
-    def fetch(model_cache_size: str, references: str):
+    def fetch(object_store_size: str, references: str):
         return dsl.ContainerSpec(
             image=steps.gpu_image,
             command=["mlp-stage", "fetch"],
-            args=[model_cache_size, references],
+            args=[object_store_size, references],
         )
 
-    task = fetch(model_cache_size=settings.model_cache_size, references=",".join(references))
-    use_model_cache(task, steps)
+    task = fetch(object_store_size=settings.object_store_size, references=",".join(references))
+    use_object_store(task, steps)
     # A benchmark's download scores one sample, which for a coding benchmark runs in the Sandbox.
     task.set_env_variable("SANDBOX_URL", steps.sandbox_url)
     return task
@@ -280,10 +280,9 @@ def finetune_steps(
     return tasks
 
 
-# A step that trains on its GPU, offline, reading Model Versions and Datasets from the object
-# store; `grpo` and `rloo` score their completions with their rewards in the Sandbox.
+# A step that trains on its GPU, offline, reading models and Datasets from the object store; `grpo`
+# and `rloo` score their completions with their rewards in the Sandbox.
 def use_trainer(task, steps: StepEnvironment, settings: Settings, share: float) -> None:
-    use_model_cache(task, steps)
     task.set_env_variable("HF_HUB_OFFLINE", "1")
     use_gpu(task, steps, settings, share)
     use_object_store(task, steps)
@@ -382,12 +381,11 @@ def evaluate_step(
     return task
 
 
-# A step that loads models, e.g. on vLLM: it reads the Model Cache offline and Model Versions from
-# the object store, on its GPU if it serves a model itself.
+# A step that loads models from the object store, e.g. on vLLM, offline, on its GPU if it serves a
+# model itself.
 def use_vllm(
     task, steps: StepEnvironment, settings: Settings, share: float, on_gpu: bool = True
 ) -> None:
-    use_model_cache(task, steps)
     task.set_env_variable("HF_HUB_OFFLINE", "1")
     task.set_env_variable("HF_DATASETS_OFFLINE", "1")
     if on_gpu:
@@ -411,16 +409,18 @@ def pipeline_run_spec(pipeline) -> dict:
     }
 
 
-def use_model_cache(task, steps: StepEnvironment) -> None:
-    task.set_caching_options(False)
-    task.set_env_variable("HF_HOME", config.MODEL_CACHE_PATH)
-    kubernetes.mount_pvc(task, steps.model_cache_pvc, config.MODEL_CACHE_PATH)
-
-
-# Reads Dataset Versions with the object store keys KFP's own steps use.
+# Every step but cleanup reads and writes there, with the keys KFP's own steps use, so KFP must
+# never reuse an earlier result.
 def use_object_store(task, steps: StepEnvironment) -> None:
-    task.set_env_variable("S3_ENDPOINT_URL", steps.object_store_url)
-    task.set_env_variable("S3_BUCKET", steps.object_store_bucket)
+    task.set_caching_options(False)
+    environment = {
+        "AWS_ENDPOINT_URL": steps.object_store_url,
+        "S3_BUCKET": steps.object_store_bucket,
+        "MLFLOW_BUCKET": steps.artifact_bucket,
+        **config.STREAMER_ENV,
+    }
+    for variable, value in environment.items():
+        task.set_env_variable(variable, value)
     kubernetes.use_secret_as_env(
         task, config.OBJECT_STORE_SECRET, config.OBJECT_STORE_SECRET_ENV_VARS
     )

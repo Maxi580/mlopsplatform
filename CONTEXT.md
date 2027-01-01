@@ -143,7 +143,7 @@ An open-source model pulled from a model hub, used as the starting point for fin
 _Avoid_: Pretrained model, foundation model
 
 **Model Cache**:
-The part of the object store that holds downloaded Base Models and Benchmark data, so each is fetched from the hub once. Entries expire 30 days after their download and are fetched again when needed.
+The part of the object store that holds downloaded Base Models and Benchmark data, so each is fetched from the hub once. Entries expire 30 days after their download and are fetched again when needed; a Pipeline or Endpoint started with one older than 20 days renews it.
 _Avoid_: Model store, HF cache
 
 **Teacher**:

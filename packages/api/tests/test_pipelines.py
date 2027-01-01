@@ -146,8 +146,8 @@ def test_the_pipeline_fetches_the_pinned_base_model_and_always_cleans_up(
     fetch = pipeline["components"]["comp-exit-handler-1"]["dag"]["tasks"]["fetch"]
     parameters = fetch["inputs"]["parameters"]
     assert parameters["references"]["runtimeValue"]["constant"] == f"hf:{BASE_MODEL}@{COMMIT}"
-    # model_cache_size from the settings ConfigMap, so fetch can check that the download fits.
-    assert parameters["model_cache_size"]["runtimeValue"]["constant"] == "200Gi"
+    # From the settings ConfigMap, so fetch can check that the download fits.
+    assert parameters["object_store_size"]["runtimeValue"]["constant"] == "300Gi"
     cleanup = pipeline["root"]["dag"]["tasks"]["cleanup"]
     assert cleanup["triggerPolicy"]["strategy"] == "ALL_UPSTREAM_TASKS_COMPLETED"
     executors = pipeline["deploymentSpec"]["executors"]
@@ -156,14 +156,19 @@ def test_the_pipeline_fetches_the_pinned_base_model_and_always_cleans_up(
     assert executors["exec-cleanup"]["container"]["image"] == "mlp-gpu:test"
 
 
-def test_fetch_writes_into_the_model_cache(logged_in_api, submittable, cluster):
+def test_fetch_writes_into_the_object_store_and_never_reuses_an_earlier_run(
+    logged_in_api, submittable, cluster
+):
     submit(logged_in_api)
 
     pipeline, kubernetes = submitted_pipeline(cluster)
-    [mount] = kubernetes["deploymentSpec"]["executors"]["exec-fetch"]["pvcMount"]
-    assert (mount["constant"], mount["mountPath"]) == ("model-cache", "/model-cache")
     env = pipeline["deploymentSpec"]["executors"]["exec-fetch"]["container"]["env"]
-    assert {"name": "HF_HOME", "value": "/model-cache"} in env
+    assert {"name": "AWS_ENDPOINT_URL", "value": "http://seaweedfs.test:8333"} in env
+    assert {"name": "S3_BUCKET", "value": "platform"} in env
+    secrets = kubernetes["deploymentSpec"]["executors"]["exec-fetch"]["secretAsEnv"]
+    assert "mlpipeline-minio-artifact" in [secret["secretName"] for secret in secrets]
+    tasks = pipeline["components"]["comp-exit-handler-1"]["dag"]["tasks"]
+    assert not any(task["cachingOptions"].get("enableCache") for task in tasks.values())
 
 
 def test_only_fetch_gets_the_hf_token_from_the_pipelines_secret(
@@ -180,7 +185,9 @@ def test_only_fetch_gets_the_hf_token_from_the_pipelines_secret(
         for name, e in executors.items()
         if any(s["secretName"] == pipeline_secret for s in e.get("secretAsEnv", []))
     ] == ["exec-fetch"]
-    [secret] = executors["exec-fetch"]["secretAsEnv"]
+    [secret] = [
+        s for s in executors["exec-fetch"]["secretAsEnv"] if s["secretName"] == pipeline_secret
+    ]
     assert secret["keyToEnv"] == [{"secretKey": "hf_token", "envVar": "HF_TOKEN"}]
 
 
@@ -659,7 +666,7 @@ def test_an_unsloth_phase_trains_on_its_trainer_image(logged_in_api, submittable
     assert container["image"] == "mlp-trainer-unsloth:test"
 
 
-def test_finetune_runs_offline_from_the_model_cache_and_reads_datasets_from_the_object_store(
+def test_finetune_runs_offline_and_reads_models_and_datasets_from_the_object_store(
     logged_in_api, submittable, cluster
 ):
     submit(logged_in_api, secrets={"hf_token": HF_TOKEN})
@@ -667,12 +674,10 @@ def test_finetune_runs_offline_from_the_model_cache_and_reads_datasets_from_the_
     pipeline, kubernetes = submitted_pipeline(cluster)
     env = pipeline["deploymentSpec"]["executors"]["exec-finetune"]["container"]["env"]
     assert {"name": "HF_HUB_OFFLINE", "value": "1"} in env
-    assert {"name": "HF_HOME", "value": "/model-cache"} in env
-    assert {"name": "S3_ENDPOINT_URL", "value": "http://seaweedfs.test:8333"} in env
+    assert {"name": "AWS_ENDPOINT_URL", "value": "http://seaweedfs.test:8333"} in env
     assert {"name": "S3_BUCKET", "value": "platform"} in env
+    assert {"name": "MLFLOW_BUCKET", "value": "mlflow"} in env
     executor = kubernetes["deploymentSpec"]["executors"]["exec-finetune"]
-    [mount] = executor["pvcMount"]
-    assert (mount["constant"], mount["mountPath"]) == ("model-cache", "/model-cache")
     [object_store_keys] = executor["secretAsEnv"]
     assert object_store_keys["secretName"] == "mlpipeline-minio-artifact"
     assert {k["envVar"] for k in object_store_keys["keyToEnv"]} == {

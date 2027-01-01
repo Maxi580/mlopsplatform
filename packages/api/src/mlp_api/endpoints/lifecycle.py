@@ -14,8 +14,6 @@ from mlp_api.endpoints.profile import EndpointProfile, find_parameter_count
 from mlp_api.endpoints.table import endpoint, not_stopped
 from mlp_api.gpu_usage.machines import find_gpu
 from mlp_api.harnesses.endpoint_harnesses import refuse_unrunnable_harnesses
-from mlp_api.model_cache.downloads import preview_downloads
-from mlp_api.model_cache.janitor import make_room_for_downloads
 from mlp_api.models.model_memory import find_model_memory
 from mlp_api.pipelines.cluster import Cluster
 from mlp_api.pipelines.failure import failure_reason
@@ -46,13 +44,12 @@ def start_endpoint(
         if find_endpoint(state.engine, name) is not None:
             raise EndpointConflict(f"Endpoint {name} already exists; restart it or delete it first")
 
-        # 2. What vLLM loads, pinned, on a GPU Share that can fit, with room in the Model Cache;
-        # the Harnesses it runs exist and fit the model.
+        # 2. What vLLM loads, pinned, on a GPU Share that can fit; the Harnesses it runs exist
+        # and fit the model.
         spec, model = pin_endpoint_model(state, spec)
         refuse_unrunnable_harnesses(state.engine, spec, lambda: tool_parser(spec, model))
         spec = with_calculated_gpu_share(state, spec)
         refuse_impossible_gpu_share(state, spec)
-        make_room_for_base_models(state, model)
 
         # 3. Its row first, so in-use checks and the reconciler know every Deployment.
         endpoint_uuid = uuid.uuid4().hex
@@ -85,14 +82,13 @@ def restart_endpoint(state, name: str, gpu_share: float | None = None) -> dict:
         if found.status in (*config.ENDPOINT_STARTING_STATUSES, "running"):
             raise EndpointConflict(f"Endpoint {name} is {found.status}; stop it first")
 
-        # 2. What vLLM loads from the pinned spec, on the new or stored GPU Share, with cache room.
+        # 2. What vLLM loads from the pinned spec, on the new or stored GPU Share.
         stored = EndpointSpec.model_validate(found.spec)
         if gpu_share is not None:
             stored = stored.model_copy(update={"gpu_memory_utilization": gpu_share})
         refuse_impossible_gpu_share(state, stored)
         spec, model = pin_endpoint_model(state, stored)
         refuse_unrunnable_harnesses(state.engine, spec, lambda: tool_parser(spec, model))
-        make_room_for_base_models(state, model)
 
         # 3. Without a failed Endpoint's leftover Deployment, pending again.
         state.cluster.delete_endpoint(name)
@@ -119,7 +115,11 @@ def pin_endpoint_model(state, spec: EndpointSpec) -> tuple[EndpointSpec, Endpoin
     pinned = {"model": model.references[0]}
     if spec.speculative:
         model, drafter = add_drafter(
-            model, spec.speculative, state.hugging_face, state.model_registry
+            model,
+            spec.speculative,
+            state.hugging_face,
+            state.model_registry,
+            state.object_store,
         )
         pinned["speculative"] = spec.speculative.model_copy(update={"model": drafter})
     return spec.model_copy(update=pinned), model
@@ -166,12 +166,6 @@ def refuse_impossible_gpu_share(state, spec: EndpointSpec) -> None:
         raise ValueError(problem)
 
 
-def make_room_for_base_models(state, model: EndpointModel) -> None:
-    if model.base_models:
-        downloads = preview_downloads(state, model.base_models, None)
-        make_room_for_downloads(state, downloads["download_bytes"])
-
-
 def preview_endpoint(state, spec: EndpointSpec) -> EndpointSpec:
     """The spec as a start would pin it, its GPU Share included; ValueError if it can't start."""
     pinned, model = pin_endpoint_model(state, spec)
@@ -195,7 +189,7 @@ def create_endpoint_objects(
         spec,
         model,
         state.settings.gpu_request(serving_share(spec)),
-        state.settings.model_cache_size,
+        state.settings.object_store_size,
         environment,
         None if platform else traces_experiment_id(state, name),
         routed=not platform,

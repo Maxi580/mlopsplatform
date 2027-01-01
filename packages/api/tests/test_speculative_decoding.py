@@ -6,6 +6,7 @@ from .test_endpoints import (
     COMMIT,
     PINNED_QWEN,
     QWEN,
+    STREAMED_QWEN,
     init_commands,
     qwen_on_the_hub,  # noqa: F401
     register,
@@ -40,8 +41,11 @@ def test_a_speculator_for_the_served_model_drafts_from_its_downloaded_files(
     assert response.status_code == 201, response.text
     assert response.json()["spec"]["speculative"]["model"] == "model:qwen-speculator@1"
     assert init_commands(cluster) == [
-        ["mlp-stage", "fetch", "200Gi", PINNED_QWEN],
-        ["mlp-stage", "download", f"s3://mlflow/{prefix}=/models/drafter"],
+        ["mlp-stage", "fetch", "300Gi", PINNED_QWEN],
+        [
+            *("mlp-stage", "download", f"{STREAMED_QWEN}=/models/weights"),
+            f"s3://mlflow/{prefix}=/models/drafter",
+        ],
     ]
     assert speculative_config(cluster) == {
         "method": "eagle3",
@@ -121,7 +125,7 @@ def test_ngram_drafts_from_the_context_without_a_model(logged_in_api, cluster):
         "prompt_lookup_min": 2,
         "prompt_lookup_max": 4,
     }
-    assert init_commands(cluster) == [["mlp-stage", "fetch", "200Gi", PINNED_QWEN]]
+    assert init_commands(cluster) == [["mlp-stage", "fetch", "300Gi", PINNED_QWEN]]
 
 
 def test_a_small_base_model_drafts_from_the_model_cache(logged_in_api, hugging_face, cluster):
@@ -132,11 +136,17 @@ def test_a_small_base_model_drafts_from_the_model_cache(logged_in_api, hugging_f
 
     assert response.status_code == 201, response.text
     drafter = f"hf:Qwen/Qwen3-0.6B-draft@{COMMIT}"
-    assert init_commands(cluster) == [["mlp-stage", "fetch", "200Gi", f"{PINNED_QWEN},{drafter}"]]
+    drafter_files = f"s3://platform/models/hf/Qwen/Qwen3-0.6B-draft/{COMMIT}/"
+    assert init_commands(cluster) == [
+        ["mlp-stage", "fetch", "300Gi", f"{PINNED_QWEN},{drafter}"],
+        [
+            *("mlp-stage", "download", f"{STREAMED_QWEN}=/models/weights"),
+            f"{drafter_files}=/models/drafter",
+        ],
+    ]
     assert speculative_config(cluster) == {
         "method": "draft_model",
-        "model": "Qwen/Qwen3-0.6B-draft",
-        "revision": COMMIT,
+        "model": "/models/drafter",
         "num_speculative_tokens": 3,
     }
 

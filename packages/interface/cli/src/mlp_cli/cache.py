@@ -11,17 +11,16 @@ app = typer.Typer()
 
 @app.callback(invoke_without_command=True)
 def cache(context: typer.Context) -> None:
-    """List the Base Models and benchmarks in the Model Cache with sizes and last use."""
+    """List the Base Models and benchmarks in the Model Cache with sizes and fetch dates."""
     if context.invoked_subcommand:
         return
     # 1. Everything cached, from the API.
     with api_client() as client:
-        listing = exit_on_error(client.get(api_paths.MODEL_CACHE)).json()
-    used = sum(entry["size_bytes"] for entry in listing["entries"])
-    typer.echo(f"{used:,} of {listing['capacity_bytes']:,} bytes used")
-    if not listing["entries"]:
+        entries = exit_on_error(client.get(api_paths.MODEL_CACHE)).json()
+    if not entries:
         typer.echo("Nothing cached; fetch downloads Base Models and benchmarks once")
         return
+    typer.echo(f"{sum(entry['size_bytes'] for entry in entries):,} bytes used")
 
     # 2. One row per entry, under a header, in aligned columns.
     rows = [
@@ -29,14 +28,14 @@ def cache(context: typer.Context) -> None:
             config.CACHE_ENTRY_KINDS[entry["kind"]],
             entry["reference"],
             f"{entry['size_bytes']:,} bytes",
-            datetime.fromisoformat(entry["last_used"]).strftime("%Y-%m-%d %H:%M"),
+            datetime.fromisoformat(entry["fetched_at"]).strftime("%Y-%m-%d %H:%M"),
         )
-        for entry in listing["entries"]
+        for entry in entries
     ]
-    header = ("Kind", "Reference", "Size", "Last used")
+    header = ("Kind", "Reference", "Size", "Fetched or renewed")
     width = max(len(row[1]) for row in [header, *rows])
-    for kind, reference, size, last_used in [header, *rows]:
-        typer.echo(f"{kind:<10}  {reference:<{width}}  {size:>19}  {last_used}")
+    for kind, reference, size, fetched_at in [header, *rows]:
+        typer.echo(f"{kind:<10}  {reference:<{width}}  {size:>19}  {fetched_at}")
 
 
 @app.command()

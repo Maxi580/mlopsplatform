@@ -7,11 +7,12 @@ from dataclasses import replace
 from pathlib import Path
 
 import httpx2 as httpx
-import mlflow
 
 from mlp_core import config
 from mlp_core.endpoint_spec import ServingOptions, VllmModel, vllm_args
-from mlp_core.pipeline_request.references import split_base_model_reference, split_model_reference
+from mlp_core.model_files import can_stream
+from mlp_stages.model_versions import model_files, model_location, model_version_tags
+from mlp_stages.object_store import list_files, read_file
 
 
 @contextmanager
@@ -37,22 +38,24 @@ def running_vllm(args: list[str]) -> Iterator[None]:
 
 
 def vllm_model(reference: str, scratch: Path) -> VllmModel:
-    """What vLLM loads for the `hf:` or `model:` Reference, downloading Model Versions first."""
-    # 1. A Base Model, which fetch put into the Model Cache.
-    if reference.startswith("hf:"):
-        return VllmModel(*split_base_model_reference(reference))
+    """What vLLM loads for the `hf:` or `model:` Reference, downloading what it can't stream."""
+    # 1. An Adapter's files, on the model under it.
+    tags = model_version_tags(reference) if reference.startswith("model:") else {}
+    if tags.get("weights") == "adapter":
+        adapter = model_files(reference, scratch / "adapter")
+        rank = json.loads((adapter / "adapter_config.json").read_text())["r"]
+        base = vllm_model(tags["base_model"], scratch)
+        return replace(base, adapter_path=str(adapter), adapter_rank=rank)
 
-    # 2. A Model Version's files: full weights, or an Adapter on the model under it.
-    name, version = split_model_reference(reference)
-    found = mlflow.MlflowClient().get_model_version(name, str(version))
-    directory = mlflow.artifacts.download_artifacts(
-        f"models:/{name}/{version}", dst_path=str(scratch / f"{name}-{version}")
-    )
-    if found.tags.get("weights") != "adapter":
-        return VllmModel(directory)
-    rank = json.loads((Path(directory) / "adapter_config.json").read_text())["r"]
-    base = vllm_model(found.tags["base_model"], scratch)
-    return replace(base, adapter_path=directory, adapter_rank=rank)
+    # 2. Full weights, from the object store.
+    location = model_location(reference)
+    paths = [item["Key"] for item in list_files(location)]
+    # Repos in Mistral's own format have none.
+    has_config = any(path.endswith("/config.json") for path in paths)
+    model_config = json.loads(read_file(f"{location}config.json")) if has_config else {}
+    if can_stream(paths, model_config):
+        return VllmModel(location)
+    return VllmModel(str(model_files(reference, scratch / "weights")))
 
 
 # vLLM exits when the model doesn't fit or load; its own log says why.

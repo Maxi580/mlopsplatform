@@ -1,7 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { fakeApi, renderApp } from "../testApi";
-import type { Checkpoint, Dataset, ModelCache, RegisteredModel, Storage } from "./storage";
+import type { CacheEntry, Checkpoint, Dataset, RegisteredModel, Storage } from "./storage";
 
 const datasets: Dataset[] = [
   { name: "chat", versions: [{ version: 1, size_bytes: 2048, row_format: "messages" }] },
@@ -32,23 +32,20 @@ const storage: Storage = {
   ],
   capacity_bytes: 100 * 2 ** 30,
 };
-const modelCache: ModelCache = {
-  entries: [
-    {
-      kind: "base_model",
-      reference: "hf:Qwen/Qwen3-0.6B@abc123",
-      size_bytes: 3 * 2 ** 30,
-      last_used: "2026-10-01T08:30:00+00:00",
-    },
-    {
-      kind: "benchmark",
-      reference: "lm_eval:gsm8k",
-      size_bytes: 3 * 2 ** 20,
-      last_used: "2026-10-02T09:00:00+00:00",
-    },
-  ],
-  capacity_bytes: 200 * 2 ** 30,
-};
+const modelCache: CacheEntry[] = [
+  {
+    kind: "base_model",
+    reference: "hf:Qwen/Qwen3-0.6B@abc123",
+    size_bytes: 3 * 2 ** 30,
+    fetched_at: "2026-10-01T08:30:00+00:00",
+  },
+  {
+    kind: "benchmark",
+    reference: "lm_eval:gsm8k",
+    size_bytes: 3 * 2 ** 20,
+    fetched_at: "2026-10-02T09:00:00+00:00",
+  },
+];
 const checkpoints: Checkpoint[] = [
   { pipeline_id: 7, pipeline_name: "qwen-sft", phase_index: 1, size_bytes: 3 * 2 ** 30 },
 ];
@@ -178,7 +175,7 @@ test("a refused delete shows which Pipeline uses the version", async () => {
   expect(screen.getByText("chat@1")).toBeInTheDocument();
 });
 
-test("the Model Cache lists Base Models and benchmarks with size and last use", async () => {
+test("the Model Cache lists Base Models and benchmarks with size and download date", async () => {
   fakeApi({ ...routes });
   renderApp("/storage");
 
@@ -190,7 +187,6 @@ test("the Model Cache lists Base Models and benchmarks with size and last use", 
   for (const text of ["Benchmark", "2026-10-02 09:00", "3.0 MB"]) {
     expect(within(benchmark).getByText(text)).toBeInTheDocument();
   }
-  expect(screen.getByText("3.0 GB of 200.0 GB used")).toBeInTheDocument();
 });
 
 test("freeing a cached Base Model a Pipeline uses shows the reason", async () => {

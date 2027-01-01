@@ -2,10 +2,16 @@ import os
 import time
 from pathlib import Path
 
-import boto3
 from transformers import TrainerCallback
 
 from mlp_core import config
+from mlp_stages.object_store import (
+    download_files,
+    list_files,
+    object_store,
+    platform_location,
+    upload_files,
+)
 
 
 class CheckpointUploads(TrainerCallback):
@@ -28,26 +34,17 @@ class CheckpointUploads(TrainerCallback):
 
 def upload_checkpoint(directory: Path, prefix: str) -> None:
     """Uploads the Checkpoint beside the one before it, then deletes that one."""
-    store, bucket = object_store(), os.environ["S3_BUCKET"]
     uploaded = f"{prefix}{directory.name}/"
     # The completion marker goes last, so a Checkpoint holding it arrived whole.
-    files = sorted(
-        (path for path in directory.rglob("*") if path.is_file()),
-        key=lambda path: path.name == config.CHECKPOINT_COMPLETE_FILE,
-    )
-    for path in files:
-        store.upload_file(str(path), bucket, uploaded + path.relative_to(directory).as_posix())
-    for key in checkpoint_keys(prefix):
-        if not key.startswith(uploaded):
-            store.delete_object(Bucket=bucket, Key=key)
+    upload_files(directory, platform_location(uploaded), last=config.CHECKPOINT_COMPLETE_FILE)
+    delete_files([key for key in checkpoint_keys(prefix) if not key.startswith(uploaded)])
 
 
 def download_checkpoint(prefix: str, directory: Path) -> Path:
     """Where the newest whole Checkpoint under the prefix lies once downloaded."""
-    keys = checkpoint_keys(prefix)
     whole = [
         key.removeprefix(prefix).split("/")[0]
-        for key in keys
+        for key in checkpoint_keys(prefix)
         if key.endswith(f"/{config.CHECKPOINT_COMPLETE_FILE}")
     ]
     if not whole:
@@ -55,30 +52,18 @@ def download_checkpoint(prefix: str, directory: Path) -> Path:
             f"No whole Checkpoint at {prefix} to resume from; it may have been deleted"
         )
     newest = max(whole, key=lambda name: int(name.removeprefix("checkpoint-")))
-    store, bucket = object_store(), os.environ["S3_BUCKET"]
-    for key in keys:
-        if key.startswith(f"{prefix}{newest}/"):
-            path = directory / key.removeprefix(prefix)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            store.download_file(bucket, key, str(path))
-    return directory / newest
+    return download_files(platform_location(f"{prefix}{newest}/"), directory / newest)
 
 
 def delete_checkpoints(prefix: str) -> None:
-    store, bucket = object_store(), os.environ["S3_BUCKET"]
-    for key in checkpoint_keys(prefix):
-        store.delete_object(Bucket=bucket, Key=key)
+    delete_files(checkpoint_keys(prefix))
 
 
 def checkpoint_keys(prefix: str) -> list[str]:
-    pages = (
-        object_store()
-        .get_paginator("list_objects_v2")
-        .paginate(Bucket=os.environ["S3_BUCKET"], Prefix=prefix)
-    )
-    return [item["Key"] for page in pages for item in page.get("Contents", [])]
+    return [item["Key"] for item in list_files(platform_location(prefix))]
 
 
-# With the object store keys KFP's own steps use.
-def object_store():
-    return boto3.client("s3", endpoint_url=os.environ["S3_ENDPOINT_URL"])
+def delete_files(keys: list[str]) -> None:
+    store, bucket = object_store(), os.environ["S3_BUCKET"]
+    for key in keys:
+        store.delete_object(Bucket=bucket, Key=key)

@@ -15,6 +15,9 @@ from mlp_stages.main import main  # noqa: E402
 REPO = "Qwen/Qwen2.5-0.5B-Instruct"
 COMMIT = "7ae557604adf67be50417f59c2c2f167def9a775"
 BASE_MODEL = f"hf:{REPO}@{COMMIT}"
+BASE_MODEL_PREFIX = f"models/hf/{REPO}/{COMMIT}/"
+# A model's files, of which vLLM streams the weights.
+MODEL_FILES = {"config.json": b"{}", "tokenizer.json": b"{}", "model.safetensors": b"weights"}
 GSM8K_RESULTS = {
     "gsm8k": {"alias": "gsm8k", "exact_match,strict-match": 0.25, "exact_match_stderr,none": 0.1}
 }
@@ -120,6 +123,8 @@ class FakeHarnesses:
         self.scenarios.append(scenario)
         if "guidellm" in self.failing:
             return SimpleNamespace(returncode=1)
+        tokenizer = Path(scenario["spec"]["tokenizer"]["model"])
+        self.tokenizer_files = sorted(file.name for file in tokenizer.iterdir())
         [output] = scenario["spec"]["outputs"]
         successful = 0 if "every guidellm request" in self.failing else 10
         metrics = {**GUIDELLM_METRICS, "request_totals": {"successful": successful}}
@@ -129,7 +134,7 @@ class FakeHarnesses:
 
 
 class FakeMlflow:
-    """The step's Run and the registry's Model Versions, whose files land where asked."""
+    """The step's Run and the registry's Model Versions, whose files lie in the mlflow bucket."""
 
     def __init__(self):
         self.metrics = {}
@@ -149,24 +154,31 @@ class FakeMlflow:
         return [v for (name, _), v in self.versions.items() if f"name='{name}'" == filter_string]
 
     def get_model_version(self, name, version):
-        return self.versions[(name, int(version))]
+        found = self.versions[(name, int(version))]
+        found.source = f"mlflow-artifacts:/{name}/{version}"
+        return found
 
-    def download_artifacts(self, uri, dst_path):
-        Path(dst_path).mkdir(parents=True)
-        (Path(dst_path) / "adapter_config.json").write_text(json.dumps({"r": 16}))
-        return dst_path
+
+def store_model(bucket: dict, prefix: str, files: dict = MODEL_FILES) -> None:
+    bucket.update({prefix + name: content for name, content in files.items()})
 
 
 @pytest.fixture
-def step(monkeypatch, tmp_path):
+def step(monkeypatch, tmp_path, s3):
     """Runs `mlp-stage evaluate`, with fakes for vLLM, the harnesses and MLflow."""
     fakes = SimpleNamespace(vllm=FakeVllm(), harnesses=FakeHarnesses(), mlflow=FakeMlflow())
-    monkeypatch.setattr(config, "MODEL_CACHE_PATH", str(tmp_path))
+    monkeypatch.setattr(config, "BENCHMARKS_PATH", str(tmp_path / "benchmarks"))
+    store_model(s3.buckets["platform"], BASE_MODEL_PREFIX)
+    store_model(s3.buckets["mlflow"], "qwen-sft/4/")
+    for version in (1, 2):
+        store_model(
+            s3.buckets["mlflow"], f"qwen-sft/{version}/", {"adapter_config.json": b'{"r": 16}'}
+        )
+    monkeypatch.setattr(harness, "unpack_benchmark", lambda benchmark, scratch: True)
     monkeypatch.setattr(served_model.subprocess, "Popen", fakes.vllm)
     monkeypatch.setattr(served_model.httpx, "get", lambda url: SimpleNamespace(is_success=True))
     monkeypatch.setattr(harness.subprocess, "run", fakes.harnesses)
     monkeypatch.setattr(mlflow, "MlflowClient", fakes.mlflow)
-    monkeypatch.setattr(mlflow.artifacts, "download_artifacts", fakes.mlflow.download_artifacts)
     monkeypatch.setenv("MLFLOW_RUN_ID", "run-1")
     # main() wraps stdout and stderr; monkeypatch puts the originals back.
     monkeypatch.setattr(sys, "stdout", sys.stdout)
@@ -190,8 +202,8 @@ def test_a_base_model_is_served_by_vllm_and_each_metric_logged(step):
     step.run(BASE_MODEL)
 
     [vllm] = step.vllm.commands
-    assert vllm[:3] == ["vllm", "serve", REPO]
-    assert option(vllm, "--revision") == COMMIT
+    assert vllm[:3] == ["vllm", "serve", f"s3://platform/{BASE_MODEL_PREFIX}"]
+    assert option(vllm, "--load-format") == "runai_streamer"
     assert "--enable-tokenizer-info-endpoint" in vllm
     assert step.vllm.terminated
     [lm_eval] = step.harnesses.commands
@@ -248,9 +260,9 @@ def test_the_output_of_finetune_is_the_pipelines_last_phases_model_version_on_it
     step.run("@finetune")
 
     [vllm] = step.vllm.commands
-    assert vllm[2] == REPO
+    assert vllm[2] == f"s3://platform/{BASE_MODEL_PREFIX}"
     lora = option(vllm, "--lora-modules")
-    assert lora.startswith("qwen-sft=") and lora.endswith("qwen-sft-2")
+    assert lora.startswith("qwen-sft=") and lora.endswith("adapter")
     assert option(vllm, "--max-lora-rank") == "16"
 
 
@@ -259,7 +271,31 @@ def test_the_output_of_quantize_is_the_pipelines_quantized_model_version(step):
     step.run("@quantize")
 
     [vllm] = step.vllm.commands
-    assert vllm[2].endswith("qwen-sft-4")
+    assert vllm[2] == "s3://mlflow/qwen-sft/4/"
+
+
+def test_4_bit_weights_are_copied_first_as_vllm_cannot_stream_them(step, s3):
+    quantized = {"quantization_config": {"quant_method": "bitsandbytes"}}
+    store_model(
+        s3.buckets["platform"],
+        BASE_MODEL_PREFIX,
+        {**MODEL_FILES, "config.json": json.dumps(quantized).encode()},
+    )
+
+    step.run(BASE_MODEL)
+
+    [vllm] = step.vllm.commands
+    assert vllm[2].endswith("weights")
+    assert "--load-format" not in vllm
+
+
+def test_a_benchmark_fetch_could_not_download_is_logged_as_na(step, monkeypatch):
+    monkeypatch.setattr(harness, "unpack_benchmark", lambda benchmark, scratch: False)
+
+    step.run(BASE_MODEL)
+
+    assert step.harnesses.commands == []
+    assert step.mlflow.tags == {"lm_eval/gsm8k": "NA"}
 
 
 def test_a_vllm_that_exits_before_serving_fails_the_step(step):
@@ -286,7 +322,7 @@ def test_only_coding_benchmarks_may_run_generated_code(step):
     assert "--confirm_run_unsafe_code" not in step.harnesses.commands[0]
 
 
-def test_an_evalscope_benchmark_runs_against_chat_completions_from_the_model_cache(step, tmp_path):
+def test_an_evalscope_benchmark_runs_against_chat_completions(step, tmp_path):
     step.run(BASE_MODEL, benchmarks=["evalscope:mbpp_plus"], limit=5)
 
     [command] = step.harnesses.commands
@@ -324,8 +360,7 @@ def test_with_performance_settings_guidellm_measures_the_models_own_vllm(step):
         "target": "http://localhost:8000",
         "model": "qwen-sft",
     }
-    assert spec["tokenizer"]["model"] == REPO
-    assert spec["tokenizer"]["load_kwargs"] == {"revision": COMMIT}
+    assert step.harnesses.tokenizer_files == ["config.json", "tokenizer.json"]
     assert spec["profile"] == {"kind": "concurrent", "streams": 4}
     assert spec["constraints"] == [{"kind": "max_requests", "count": 20}]
     [data] = spec["data"]
@@ -367,7 +402,7 @@ def test_an_adapters_requests_are_tokenized_with_its_base_models_tokenizer(step)
 
     [scenario] = step.harnesses.scenarios
     assert scenario["spec"]["backend"]["model"] == "qwen-sft"
-    assert scenario["spec"]["tokenizer"]["model"] == REPO
+    assert step.harnesses.tokenizer_files == ["config.json", "tokenizer.json"]
 
 
 def test_a_failing_performance_run_is_logged_as_na_after_the_benchmarks(step):

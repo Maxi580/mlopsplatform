@@ -20,9 +20,9 @@ import { formatBytes } from "../formatBytes";
 import DatasetUploadDialog from "./DatasetUploadDialog";
 import ModelUploadForm from "./ModelUploadForm";
 import type {
+  CacheEntry,
   Checkpoint,
   Dataset,
-  ModelCache,
   ModelVersionFile,
   RegisteredModel,
   Storage,
@@ -32,7 +32,7 @@ export default function StoragePage() {
   const datasets = useApi<Dataset[]>(DATASETS);
   const models = useApi<RegisteredModel[]>(MODELS);
   const storage = useApi<Storage>(STORAGE);
-  const cache = useApi<ModelCache>(MODEL_CACHE);
+  const cache = useApi<CacheEntry[]>(MODEL_CACHE);
   const checkpoints = useApi<Checkpoint[]>(CHECKPOINTS);
   const [notice, setNotice] = useState<{ text: string; failed: boolean }>();
   const [modelFiles, setModelFiles] = useState<{ label: string; files: ModelVersionFile[] }>();
@@ -201,15 +201,15 @@ export default function StoragePage() {
 
       <VersionTable
         title="Model Cache"
-        note={cache.data && cacheUsage(cache.data)}
-        columns={["Reference", "Kind", "Last used (UTC)", "Size"]}
+        note="Each is deleted 30 days after this date, and fetched again when needed."
+        columns={["Reference", "Kind", "Fetched or renewed (UTC)", "Size"]}
         empty="Nothing cached; fetch downloads each Base Model and benchmark once."
         onDelete={remove}
-        rows={cache.data?.entries.map((entry) => ({
+        rows={cache.data?.map((entry) => ({
           label: entry.reference,
           cells: [
             CACHE_ENTRY_KINDS[entry.kind],
-            entry.last_used.slice(0, 16).replace("T", " "),
+            entry.fetched_at.slice(0, 16).replace("T", " "),
             formatBytes(entry.size_bytes),
           ],
           path: modelCacheEntry(entry.reference),
@@ -280,12 +280,6 @@ function UsageCard({ storage }: { storage: Storage }) {
       </ul>
     </section>
   );
-}
-
-// Unused entries are also evicted least recently used first, past the high-water mark.
-function cacheUsage(cache: ModelCache): string {
-  const used = cache.entries.reduce((total, entry) => total + entry.size_bytes, 0);
-  return `${formatBytes(used)} of ${formatBytes(cache.capacity_bytes)} used`;
 }
 
 type VersionRowData = {

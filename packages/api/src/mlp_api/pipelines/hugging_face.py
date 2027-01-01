@@ -6,6 +6,7 @@ from huggingface_hub import HfApi, hf_hub_download
 from huggingface_hub.errors import HfHubHTTPError
 
 from mlp_core import config
+from mlp_core.model_files import can_stream, fetched_files
 from mlp_core.pipeline_request.references import base_model_reference, split_base_model_reference
 
 
@@ -15,6 +16,8 @@ class HubModel:
     needs_remote_code: bool
     # From its config.json; picks the tool-call parser an Endpoint serves it with.
     model_type: str | None = None
+    # Whether vLLM can stream its weights from the object store.
+    streamable: bool = True
 
 
 class HuggingFace:
@@ -32,16 +35,18 @@ class HuggingFace:
                 hub.auth_check(repo)
         except (HfHubHTTPError, httpx.HTTPError):
             return None
-        self.sizes[(repo, info.sha)] = sum(file.size or 0 for file in info.siblings or [])
+        self.sizes[(repo, info.sha)] = fetched_size(info.siblings)
         model_config = info.config or {}
+        files = [file.rfilename for file in fetched_files(info.siblings or [])]
         return HubModel(
             commit=info.sha,
             needs_remote_code="auto_map" in model_config,
             model_type=model_config.get("model_type"),
+            streamable=can_stream(files, model_config),
         )
 
     def model_size(self, repo: str, commit: str, token: str | None) -> int | None:
-        """The bytes a download of every file at the commit takes, or None if Hugging Face fails."""
+        """The bytes fetch downloads at the commit, or None if Hugging Face fails."""
         if (repo, commit) in self.sizes:
             return self.sizes[(repo, commit)]
         try:
@@ -50,7 +55,7 @@ class HuggingFace:
             )
         except (HfHubHTTPError, httpx.HTTPError):
             return None
-        return sum(file.size or 0 for file in info.siblings or [])
+        return fetched_size(info.siblings)
 
     def model_file_size(self, repo: str, commit: str, path: str, token: str | None) -> int | None:
         """The bytes of one file at the commit, or None if it has none or Hugging Face fails."""
@@ -105,6 +110,10 @@ class HuggingFace:
             ]
         except (HfHubHTTPError, httpx.HTTPError):
             return []
+
+
+def fetched_size(hub_files) -> int:
+    return sum(file.size or 0 for file in fetched_files(hub_files or []))
 
 
 def pin_base_model(hugging_face: HuggingFace, reference: str, token: str | None) -> str:

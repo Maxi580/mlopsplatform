@@ -5,7 +5,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from mlp_api.gpu_usage.machines import find_gpu
 from mlp_api.model_cache.downloads import fetched_references, preview_downloads
-from mlp_api.model_cache.janitor import make_room_for_downloads
 from mlp_api.pipelines.compiler import Resume
 from mlp_api.pipelines.lifecycle import (
     cancel_pipeline,
@@ -101,11 +100,10 @@ def start(
     # 1. The request resolved, as for a validation.
     resolved = resolve(submission, request)
 
-    # 2. Room in the Model Cache for what fetch downloads.
+    # 2. What fetch downloads.
     state = request.app.state
     fetched = fetched_references(state, resolved)
     downloads = preview_downloads(state, fetched, submission.secrets.get("hf_token"))
-    make_room_for_downloads(state, downloads["download_bytes"])
 
     # 3. The Pipeline and its Kubeflow run.
     try:

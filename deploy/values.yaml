@@ -73,12 +73,10 @@ postgres:
 
 # Created in SeaweedFS next to KFP's own mlpipeline bucket.
 buckets: [mlflow, platform]
-# Holds Dataset Versions and Checkpoints.
+# Holds Dataset Versions, Checkpoints and the Model Cache.
 platformBucket: platform
-# Shared by every Pipeline step in the kubeflow namespace; sized by settings.model_cache_size.
-modelCachePvc: model-cache
-# The Model Cache's directory on the node, which the steps' PVC and the API's janitor both mount.
-modelCacheHostPath: /var/lib/mlp/model-cache
+# The most disk one container may fill, e.g. a step with a copy of its model; volumes don't count.
+containerDiskLimit: 200Gi
 # Memory of a Sandbox replica beyond its snippets' own: the server and gVisor.
 sandboxServerMemoryMb: 512
 # The Runner's memory, for every Harness's processes, each up to settings.harness_memory_mb.
@@ -159,9 +157,8 @@ settings:
   harness_prepare_check_timeout_seconds: 2
   harness_tool_timeout_seconds: 60
   harness_memory_mb: 512
-  model_cache_size: 200Gi
-  model_cache_high_water_mark: 0.9
-  object_store_size: 100Gi
+  # Datasets, Checkpoints, Model Versions and the Model Cache together.
+  object_store_size: 300Gi
   checkpoint_minutes: 30
   speculate_dataloader_workers: 4
 

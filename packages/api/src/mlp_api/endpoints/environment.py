@@ -11,8 +11,8 @@ class EndpointEnvironment:
     namespace: str
     domain: str
     gpu_image: str
-    model_cache_host_path: str
     object_store_url: str
+    object_store_bucket: str
     mlflow_url: str
     # The Kueue LocalQueue an Endpoint waits in for its GPUs.
     gpu_queue: str
@@ -23,8 +23,8 @@ class EndpointEnvironment:
             namespace=os.environ["PLATFORM_NAMESPACE"],
             domain=os.environ["DOMAIN"],
             gpu_image=os.environ["GPU_IMAGE"],
-            model_cache_host_path=os.environ["MODEL_CACHE_HOST_PATH"],
             object_store_url=os.environ["S3_ENDPOINT_URL"],
+            object_store_bucket=os.environ["S3_BUCKET"],
             mlflow_url=os.environ["MLFLOW_URL"],
             gpu_queue=os.environ["GPU_QUEUE"],
         )

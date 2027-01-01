@@ -40,17 +40,14 @@ def platform_database(settings_configmap_env, tmp_path, monkeypatch):
     monkeypatch.setenv("KUBEFLOW_NAMESPACE", "kubeflow")
     monkeypatch.setenv("GPU_IMAGE", "mlp-gpu:real")
     monkeypatch.setenv("TRAINER_UNSLOTH_IMAGE", "mlp-trainer-unsloth:real")
-    monkeypatch.setenv("MODEL_CACHE_PVC", "model-cache")
     monkeypatch.setenv("API_URL", "http://api.mlp.test:8000")
     monkeypatch.setenv("SANDBOX_URL", "http://sandbox.mlp.test:8090")
     monkeypatch.setenv("PLATFORM_NAMESPACE", "mlp")
     monkeypatch.setenv("DOMAIN", "platform.test")
-    monkeypatch.setenv("MODEL_CACHE_HOST_PATH", "/var/lib/mlp/model-cache")
     monkeypatch.setenv("GPU_QUEUE", "gpu")
     monkeypatch.setenv("GPU_REPORTER_PORT", "8020")
     # Tests reconcile by hand, so the background loop never races them.
     monkeypatch.setattr(config, "RECONCILE_INTERVAL", timedelta(days=1))
-    monkeypatch.setattr(config, "EVICTION_INTERVAL", timedelta(days=1))
     monkeypatch.setattr(config, "JUDGING_INTERVAL", timedelta(days=1))
     return database
 
@@ -132,6 +129,8 @@ class FakeObjectStore:
     def __init__(self):
         self.objects = {}
         self.buckets = {"platform": self.objects, "mlflow": {}, "mlpipeline": {}}
+        # Key -> when it was uploaded, if not now.
+        self.uploaded_at = {}
         # Part URL -> its content, and multipart upload ID -> its parts' URLs.
         self.parts = {}
         self.multipart_uploads = {}
@@ -178,7 +177,10 @@ class FakeObjectStore:
         return {k: v for k, v in self.buckets[bucket].items() if k.startswith(prefix)}
 
     def list_objects(self, bucket, prefix):
-        return [{"Key": k, "Size": len(v)} for k, v in self.objects_under(bucket, prefix).items()]
+        return [
+            {"Key": k, "Size": len(v), "LastModified": self.uploaded_at.get(k, datetime.now(UTC))}
+            for k, v in self.objects_under(bucket, prefix).items()
+        ]
 
     def size_of(self, bucket, prefix):
         return sum(len(v) for v in self.objects_under(bucket, prefix).values())
@@ -437,9 +439,9 @@ class FakeCluster:
     steps = StepEnvironment(
         gpu_image="mlp-gpu:test",
         trainer_unsloth_image="mlp-trainer-unsloth:test",
-        model_cache_pvc="model-cache",
         object_store_url="http://seaweedfs.test:8333",
         object_store_bucket="platform",
+        artifact_bucket="mlflow",
         api_url="http://api.mlp.test:8000",
         sandbox_url="http://sandbox.mlp.test:8090",
         gpu_queue="gpu",
@@ -448,8 +450,8 @@ class FakeCluster:
         namespace="mlp",
         domain="platform.test",
         gpu_image="mlp-gpu:test",
-        model_cache_host_path="/var/lib/mlp/model-cache",
         object_store_url="http://seaweedfs.test:8333",
+        object_store_bucket="platform",
         mlflow_url="http://mlflow.test",
         gpu_queue="gpu",
     )
@@ -595,13 +597,6 @@ def runner(api):
 
 
 @pytest.fixture
-def model_cache(api, tmp_path):
-    """The Model Cache, empty until a test writes into it."""
-    api.app.state.model_cache = tmp_path / "model-cache"
-    return api.app.state.model_cache
-
-
-@pytest.fixture
-def logged_in_api(api, hugging_face, object_store, model_registry, cluster, model_cache, runner):
+def logged_in_api(api, hugging_face, object_store, model_registry, cluster, runner):
     api.post(api_paths.LOGIN, json={"password": PASSWORD})
     return api

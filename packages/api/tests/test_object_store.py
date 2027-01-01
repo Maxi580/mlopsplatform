@@ -33,3 +33,21 @@ def test_part_upload_urls_are_signed_for_the_address_the_client_used(store):
 
     assert [urlsplit(url).netloc for url in urls] == ["10.0.0.5:8443"] * 2
     assert parse_qs(urlsplit(urls[1]).query)["partNumber"] == ["2"]
+
+
+def test_expiry_rules_delete_files_by_the_start_of_their_key(store, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        store.client, "put_bucket_lifecycle_configuration", lambda **call: calls.append(call)
+    )
+
+    store.set_expiry("platform", {"checkpoints/": 14})
+
+    [call] = calls
+    assert call["Bucket"] == "platform"
+    [rule] = call["LifecycleConfiguration"]["Rules"]
+    assert (rule["Status"], rule["Filter"], rule["Expiration"]) == (
+        "Enabled",
+        {"Prefix": "checkpoints/"},
+        {"Days": 14},
+    )

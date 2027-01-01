@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import httpx2 as httpx
 
 from mlp_core import config
+from mlp_core.model_files import artifact_prefix
 
 
 @dataclass(frozen=True)
@@ -245,8 +246,3 @@ def model_version(found: dict) -> ModelVersion:
         tags={tag["key"]: tag["value"] for tag in found.get("tags", [])},
         artifact_prefix=artifact_prefix(found["source"]),
     )
-
-
-# MLflow proxies artifacts: `mlflow-artifacts:/<path>` lives at `<path>` in its bucket.
-def artifact_prefix(uri: str) -> str:
-    return uri.removeprefix("mlflow-artifacts:/").rstrip("/") + "/"

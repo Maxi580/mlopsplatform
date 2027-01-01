@@ -128,10 +128,9 @@ class EndpointSpec(ServingOptions, HarnessOptions):
 
 @dataclass(frozen=True)
 class VllmModel:
-    """Where vLLM finds the model: a directory, or a Hugging Face repo at a cached revision."""
+    """Where vLLM finds the model: a directory, or `s3://…` to stream its weights from."""
 
     path: str
-    revision: str | None = None
     adapter_path: str | None = None
     adapter_rank: int | None = None
     # The parser the model's `model_type` maps to; None serves it without tool calling.
@@ -140,7 +139,6 @@ class VllmModel:
     reasoning_parser: str | None = None
     # Where vLLM finds the speculative `model`, if one drafts.
     drafter_path: str | None = None
-    drafter_revision: str | None = None
 
 
 # Options whose vLLM flag has another name than the option.
@@ -159,8 +157,8 @@ def vllm_args(
     args = [model.path, "--served-model-name", base_name]
     # `evaluate` runs lm-eval against vLLM, and it tokenizes through vLLM's tokenizer endpoints.
     args.append("--enable-tokenizer-info-endpoint")
-    if model.revision:
-        args += ["--revision", model.revision, "--tokenizer-revision", model.revision]
+    if model.path.startswith("s3://"):
+        args += ["--load-format", "runai_streamer"]
     if model.adapter_path:
         rank = min(r for r in VLLM_LORA_RANKS if r >= model.adapter_rank)
         lora = f"{served_name}={model.adapter_path}"
@@ -194,6 +192,5 @@ def vllm_args(
 def speculative_config(speculative: Speculative, model: VllmModel) -> dict:
     """vLLM's speculative config for the method, drafting with the model vLLM finds."""
     settings = speculative.model_dump(exclude={"method", "model"}, exclude_none=True)
-    drafter = {"model": model.drafter_path, "revision": model.drafter_revision}
-    drafter = {key: value for key, value in drafter.items() if value}
+    drafter = {"model": model.drafter_path} if model.drafter_path else {}
     return {**SPECULATIVE_METHODS[speculative.method], **drafter, **settings}

@@ -32,8 +32,6 @@ class Settings(BaseSettings):
     harness_prepare_check_timeout_seconds: float
     harness_tool_timeout_seconds: float
     harness_memory_mb: int
-    model_cache_size: str
-    model_cache_high_water_mark: float
     object_store_size: str
     checkpoint_minutes: int
     speculate_dataloader_workers: int

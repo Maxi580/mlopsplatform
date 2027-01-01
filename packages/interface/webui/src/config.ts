@@ -26,7 +26,7 @@ export const REFERENCE_PLACEHOLDERS: Record<string, string> = {
 };
 // Object store bucket -> what it holds, shown beside its usage.
 export const BUCKET_CONTENTS: Record<string, string> = {
-  platform: "Datasets and Checkpoints",
+  platform: "Datasets, Checkpoints and the Model Cache",
   mlflow: "Model Versions and Run artifacts",
   mlpipeline: "Kubeflow run outputs and logs",
 };

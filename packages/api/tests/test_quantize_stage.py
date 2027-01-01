@@ -168,7 +168,7 @@ def test_quantize_loads_the_model_offline_on_a_gpu(logged_in_api, cluster):
     assert step["command"] == ["mlp-stage", "quantize"]
     assert step["resources"]["accelerator"]["resourceCount"] == "10"
     assert {"name": "HF_HUB_OFFLINE", "value": "1"} in step["env"]
-    assert {"name": "HF_HOME", "value": "/model-cache"} in step["env"]
+    assert {"name": "AWS_ENDPOINT_URL", "value": "http://seaweedfs.test:8333"} in step["env"]
     assert {"name": "S3_BUCKET", "value": "platform"} in step["env"]
 
 

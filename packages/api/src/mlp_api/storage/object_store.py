@@ -85,6 +85,21 @@ class ObjectStore:
         for item in self.list_objects(bucket, prefix):
             self.client.delete_object(Bucket=bucket, Key=item["Key"])
 
+    def set_expiry(self, bucket: str, days: dict[str, int]) -> None:
+        """Has the store delete files by age: `days` maps the start of their keys to it."""
+        rules = [
+            {
+                "ID": f"expire-{prefix}",
+                "Status": "Enabled",
+                "Filter": {"Prefix": prefix},
+                "Expiration": {"Days": kept},
+            }
+            for prefix, kept in days.items()
+        ]
+        self.client.put_bucket_lifecycle_configuration(
+            Bucket=bucket, LifecycleConfiguration={"Rules": rules}
+        )
+
     def bucket_sizes(self) -> dict[str, int]:
         buckets = self.client.list_buckets()["Buckets"]
         return {bucket["Name"]: self.size_of(bucket["Name"], "") for bucket in buckets}

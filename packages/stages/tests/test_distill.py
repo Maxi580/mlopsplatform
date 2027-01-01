@@ -12,7 +12,14 @@ from mlp_stages.distill import main as distill_main  # noqa: E402
 from mlp_stages.distill import teacher  # noqa: E402
 from mlp_stages.main import main  # noqa: E402
 
-from .test_evaluate import BASE_MODEL, REPO, FakeMlflow, FakeVllm, option  # noqa: E402
+from .test_evaluate import (  # noqa: E402
+    BASE_MODEL,
+    BASE_MODEL_PREFIX,
+    FakeMlflow,
+    FakeVllm,
+    option,
+    store_model,
+)
 
 TEACHER_API_KEY = "sk-teacher-key-0123456789"
 WEATHER = {
@@ -94,11 +101,12 @@ class DistillMlflow(FakeMlflow):
 
 
 @pytest.fixture
-def step(monkeypatch, tmp_path):
+def step(monkeypatch, tmp_path, s3):
     """Runs `mlp-stage distill` on the set prompts, with fakes for vLLM, the Teacher and the API."""
     fakes = SimpleNamespace(
         vllm=FakeVllm(), teacher=FakeTeacher(), api=FakeApi(), mlflow=DistillMlflow(), prompts=[]
     )
+    store_model(s3.buckets["platform"], BASE_MODEL_PREFIX)
     output = tmp_path / "outputs" / "dataset"
     fakes.output = output
     monkeypatch.setattr(served_model.subprocess, "Popen", fakes.vllm)
@@ -151,7 +159,7 @@ def test_an_in_cluster_teacher_answers_from_vllm_with_its_tool_parser(step):
     step.run(tools=[WEATHER], serving={"tool_parser": "hermes"}, max_tokens=64)
 
     [vllm] = step.vllm.commands
-    assert vllm[:3] == ["vllm", "serve", REPO]
+    assert vllm[:3] == ["vllm", "serve", f"s3://platform/{BASE_MODEL_PREFIX}"]
     assert option(vllm, "--tool-call-parser") == "hermes"
     assert "--enable-auto-tool-choice" in vllm
     assert step.vllm.terminated

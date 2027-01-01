@@ -438,6 +438,12 @@ install_mlflow() {
     --set server.value_options.port="$(value .ports.mlflow)" --wait --timeout 10m
 }
 
+# Once Kubeflow and install_kubeflow_pipelines made the buckets.
+set_expiry_rules() {
+  log "Setting when the object store deletes files"
+  kubectl -n "$(value .namespaces.platform)" exec deploy/api -- set-expiry-rules
+}
+
 # The rows `quantize` calibrates on by default, registered once the platform bucket exists.
 register_calibration_dataset() {
   log "Registering the default calibration Dataset"
@@ -515,6 +521,7 @@ install_platform_chart
 stop_running_work
 set_shared_password
 install_kubeflow_pipelines
+set_expiry_rules
 install_mlflow
 register_calibration_dataset
 remove_outdated_images
