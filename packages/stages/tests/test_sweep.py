@@ -7,8 +7,8 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 pytest.importorskip("optuna", reason="needs optuna: uv sync")
-pytest.importorskip("datasets", reason="needs the evaluate extra: uv sync --extra evaluate")
-mlflow = pytest.importorskip("mlflow", reason="needs the evaluate extra: uv sync --extra evaluate")
+pytest.importorskip("datasets", reason="needs the gpu extra: uv sync --extra gpu")
+mlflow = pytest.importorskip("mlflow", reason="needs the gpu extra: uv sync --extra gpu")
 
 from mlp_stages import model_versions  # noqa: E402
 from mlp_stages.main import main  # noqa: E402
@@ -96,7 +96,7 @@ def step(monkeypatch, tmp_path):
     backend.load_tokenizer = lambda path: "tokenizer"
     backend.build_trainer = build_trainer
     monkeypatch.setitem(sys.modules, backend.__name__, backend)
-    # The trainer images have torch; this one may not.
+    # The images have torch; this environment may not.
     monkeypatch.setattr(sweep_main, "free_gpu_memory", lambda: None)
     monkeypatch.setattr(mlflow, "MlflowClient", fakes.mlflow)
     for name in ("start_run", "log_params", "log_metric"):

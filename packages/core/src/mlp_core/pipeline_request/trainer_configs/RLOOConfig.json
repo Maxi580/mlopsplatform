@@ -245,8 +245,15 @@
    "description": "Enable TF32 mode on Ampere and newer GPUs. Provides up to 8x speedup with negligible accuracy loss."
   },
   "gradient_checkpointing": {
-   "type": "boolean",
-   "default": true,
+   "anyOf": [
+    {
+     "type": "boolean"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
    "description": "Enable gradient checkpointing to trade compute for memory. Reduces memory at the cost of ~20%% slower training."
   },
   "gradient_checkpointing_kwargs": {
@@ -297,7 +304,7 @@
   "use_liger_kernel": {
    "type": "boolean",
    "default": false,
-   "description": "Enable Liger Kernel optimizations. In DPO, GRPO and KTO, also selects the chunked log-probability path."
+   "description": "Enable Liger Kernel optimizations: transformers patches the model's layers with Liger's Triton kernels. Deprecated in `SFTTrainer`, `DPOTrainer`, `KTOTrainer`, `GRPOTrainer` and `RLOOTrainer`, and will be removed in v2.0.0: use `model_init_kwargs={\"use_kernels\": True}` instead."
   },
   "liger_kernel_config": {
    "anyOf": [
@@ -346,7 +353,7 @@
   "auto_find_batch_size": {
    "type": "boolean",
    "default": false,
-   "description": "Whether to find a batch size that will fit into memory automatically through exponential decay, avoiding CUDA Out-of-Memory errors."
+   "description": "Whether to find a training batch size that will fit into memory automatically through exponential decay, avoiding CUDA Out-of-Memory errors. The evaluation batch size is not adjusted."
   },
   "logging_strategy": {
    "anyOf": [
@@ -932,6 +939,28 @@
             }
            ],
            "default": null
+          },
+          "sp_allow_recurrent_layers": {
+           "anyOf": [
+            {
+             "type": "boolean"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "sp_disable_in_eval": {
+           "anyOf": [
+            {
+             "type": "boolean"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
           }
          },
          "type": "object"
@@ -1002,14 +1031,7 @@
    "description": "If True (default), the data loader yields batches in the order workers were dispatched. Set to False to yield batches as soon as they are ready, reducing tail latency for IterableDataset streaming workloads. Requires PyTorch >= 2.6."
   },
   "remove_unused_columns": {
-   "anyOf": [
-    {
-     "type": "boolean"
-    },
-    {
-     "type": "null"
-    }
-   ],
+   "type": "boolean",
    "default": false,
    "description": "Whether to only keep the column 'prompt' in the dataset. If you use a custom reward function that requires any column other than 'prompts' and 'completions', you should keep this to `False`."
   },
@@ -1217,7 +1239,7 @@
     }
    ],
    "default": null,
-   "description": "Keyword arguments for `transformers.AutoModelForCausalLM.from_pretrained`, used when the `model` argument of the `RLOOTrainer` is provided as a string. The `revision` value is also used when loading processing classes."
+   "description": "Keyword arguments for `transformers.AutoModelForCausalLM.from_pretrained`, used when the `model` argument of the `RLOOTrainer` is provided as a string. The `revision` value is also used when loading the processing class."
   },
   "trust_remote_code": {
    "type": "boolean",
@@ -1242,16 +1264,9 @@
    "description": "Whether to disable dropout in the model. This is useful for training with a reference model, as it prevents the model from generating different logprobs for the same input."
   },
   "num_generations": {
-   "anyOf": [
-    {
-     "type": "integer"
-    },
-    {
-     "type": "null"
-    }
-   ],
+   "type": "integer",
    "default": 2,
-   "description": "Number of generations to sample. The effective batch size (num_processes * per_device_batch_size * gradient_accumulation_steps) must be evenly divisible by this value."
+   "description": "Number of generations per prompt to sample. `generation_batch_size` must be divisible by this value."
   },
   "num_generations_eval": {
    "anyOf": [
@@ -1283,14 +1298,7 @@
    "description": "This setting applies to DeepSpeed ZeRO-3. If enabled, the policy model weights are gathered for generation, improving generation speed. However, disabling this option allows training models that exceed the VRAM capacity of a single GPU, albeit at the cost of slower generation. Disabling this option is not compatible with vLLM generation."
   },
   "shuffle_dataset": {
-   "anyOf": [
-    {
-     "type": "boolean"
-    },
-    {
-     "type": "null"
-    }
-   ],
+   "type": "boolean",
    "default": true,
    "description": "Whether to shuffle the training dataset."
   },
@@ -1300,11 +1308,14 @@
      "type": "integer"
     },
     {
+     "type": "string"
+    },
+    {
      "type": "null"
     }
    ],
-   "default": null,
-   "description": "If set, the prompts ids and completions ids will be padded to a multiple of this value."
+   "default": "auto",
+   "description": "If set, the prompts ids and completions ids will be padded to a multiple of this value. `'auto'` pads to a multiple of 128 on Neuron (AWS Trainium), which compiles once per input shape, and with SDPA attention on NVIDIA GPUs of compute capability 9.x or 10.x (H100, B200), where cuDNN keeps a graph per input shape in host memory. It does not pad elsewhere."
   },
   "generation_batch_size": {
    "anyOf": [
@@ -1316,7 +1327,7 @@
     }
    ],
    "default": null,
-   "description": "Batch size to use for generation. If `None`, it defaults to the effective training batch size: `per_device_train_batch_size * num_processes * steps_per_generation`."
+   "description": "Batch size to use for generation. If `None`, it defaults to the effective training batch size: `per_device_train_batch_size * num_processes * steps_per_generation`. In other words, there is one generation batch processed per optimization step. Mutually exclusive with `steps_per_generation`."
   },
   "steps_per_generation": {
    "anyOf": [
@@ -1328,7 +1339,7 @@
     }
    ],
    "default": null,
-   "description": "Number of steps per generation. If `None`, it defaults to `gradient_accumulation_steps`."
+   "description": "Number of steps per generation. If `None`, it defaults to `gradient_accumulation_steps`. Mutually exclusive with `generation_batch_size`."
   },
   "temperature": {
    "type": "number",
@@ -1569,7 +1580,7 @@
   "sync_ref_model": {
    "type": "boolean",
    "default": false,
-   "description": "Whether to synchronize the reference model with the active model every `ref_model_sync_steps` steps, using the `ref_model_mixup_alpha` parameter."
+   "description": "Whether to synchronize the reference model with the active model every `ref_model_sync_steps` steps, using the `ref_model_mixup_alpha` parameter. This synchronization originates from the [TR-DPO](https://huggingface.co/papers/2404.09656) paper."
   },
   "ref_model_mixup_alpha": {
    "type": "number",
@@ -1584,7 +1595,7 @@
   "log_completions": {
    "type": "boolean",
    "default": false,
-   "description": "Whether to log a sample of (prompt, completion) pairs every `logging_steps` steps. If `rich` is installed, it prints the sample. If `wandb` logging is enabled, it logs it to `wandb`."
+   "description": "Whether to log a sample of (prompt, completion) pairs every `logging_steps` steps. If `rich` is installed, it prints the sample. If `wandb` and/or `trackio` logging is enabled, it logs it to `wandb` and/or `trackio`."
   },
   "log_multimodal": {
    "type": "boolean",

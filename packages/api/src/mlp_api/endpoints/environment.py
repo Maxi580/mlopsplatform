@@ -10,8 +10,7 @@ class EndpointEnvironment:
 
     namespace: str
     domain: str
-    vllm_image: str
-    stages_image: str
+    gpu_image: str
     model_cache_host_path: str
     object_store_url: str
     mlflow_url: str
@@ -23,8 +22,7 @@ class EndpointEnvironment:
         return cls(
             namespace=os.environ["PLATFORM_NAMESPACE"],
             domain=os.environ["DOMAIN"],
-            vllm_image=os.environ["VLLM_IMAGE"],
-            stages_image=os.environ["STAGES_IMAGE"],
+            gpu_image=os.environ["GPU_IMAGE"],
             model_cache_host_path=os.environ["MODEL_CACHE_HOST_PATH"],
             object_store_url=os.environ["S3_ENDPOINT_URL"],
             mlflow_url=os.environ["MLFLOW_URL"],

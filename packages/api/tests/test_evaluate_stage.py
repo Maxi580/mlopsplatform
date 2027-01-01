@@ -165,7 +165,7 @@ def test_evaluate_serves_the_model_with_vllm_on_a_gpu_offline(logged_in_api, clu
     submit(logged_in_api, evaluating())
 
     step = container(cluster, "evaluate")
-    assert step["image"] == "mlp-stages:test"
+    assert step["image"] == "mlp-gpu:test"
     assert step["command"] == ["mlp-stage", "evaluate"]
     assert step["resources"]["accelerator"]["resourceCount"] == "6"
     for variable in ("HF_HUB_OFFLINE", "HF_DATASETS_OFFLINE"):

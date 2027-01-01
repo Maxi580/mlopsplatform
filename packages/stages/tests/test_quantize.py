@@ -5,8 +5,8 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-mlflow = pytest.importorskip("mlflow", reason="needs the evaluate extra: uv sync --extra evaluate")
-pytest.importorskip("datasets", reason="needs the evaluate extra: uv sync --extra evaluate")
+mlflow = pytest.importorskip("mlflow", reason="needs the gpu extra: uv sync --extra gpu")
+pytest.importorskip("datasets", reason="needs the gpu extra: uv sync --extra gpu")
 
 from mlp_stages import model_versions  # noqa: E402
 from mlp_stages.main import main  # noqa: E402

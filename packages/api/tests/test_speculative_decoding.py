@@ -88,27 +88,6 @@ def test_a_speculator_serves_with_its_own_method(
     assert "a dflash Speculator; serve it with method `dflash`" in response.json()["detail"]
 
 
-def test_a_peagle_speculator_drafts_its_tokens_in_parallel(
-    logged_in_api, cluster, model_registry, object_store
-):
-    register_speculator(model_registry, object_store, speculator="peagle")
-    speculative = {
-        "method": "peagle",
-        "model": "model:qwen-speculator",
-        "num_speculative_tokens": 5,
-    }
-
-    response = start(logged_in_api, speculative=speculative)
-
-    assert response.status_code == 201, response.text
-    assert speculative_config(cluster) == {
-        "method": "eagle3",
-        "parallel_drafting": True,
-        "model": "/models/drafter",
-        "num_speculative_tokens": 5,
-    }
-
-
 def test_a_model_version_that_is_no_speculator_cannot_draft_as_one(
     logged_in_api, cluster, model_registry, object_store
 ):

@@ -9,7 +9,7 @@ import pytest
 # Unsloth must be imported before these, so only the backend chosen by the request imports them.
 @pytest.mark.parametrize("step", ["mlp_stages.finetune.main", "mlp_stages.sweep.main"])
 def test_a_training_step_imports_no_training_library_before_its_backend(step):
-    pytest.importorskip("torch", reason="needs a trainer extra, e.g. uv sync --extra hf")
+    pytest.importorskip("torch", reason="needs a trainer extra, e.g. uv sync --extra gpu")
     libraries = ["transformers", "trl", "peft", "unsloth"]
     check = f"import sys, {step}; print([m for m in {libraries} if m in sys.modules])"
 
@@ -21,7 +21,7 @@ def test_a_training_step_imports_no_training_library_before_its_backend(step):
 @pytest.fixture
 def phase_process(monkeypatch, tmp_path):
     """Runs `mlp-stage finetune` with fakes around it."""
-    pytest.importorskip("torch", reason="needs a trainer extra, e.g. uv sync --extra hf")
+    pytest.importorskip("torch", reason="needs a trainer extra, e.g. uv sync --extra gpu")
     from mlp_stages.finetune import checkpoints
     from mlp_stages.finetune import main as finetune_main
     from mlp_stages.main import main
@@ -106,7 +106,7 @@ def test_a_phase_registers_its_model_version_and_writes_the_output(phase_process
 
 
 def test_a_due_checkpoint_is_saved_and_uploaded(monkeypatch):
-    pytest.importorskip("torch", reason="needs a trainer extra, e.g. uv sync --extra hf")
+    pytest.importorskip("torch", reason="needs a trainer extra, e.g. uv sync --extra gpu")
     from mlp_stages.finetune import checkpoints
 
     uploaded = []

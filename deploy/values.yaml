@@ -23,8 +23,6 @@ versions:
   mlflowChart: 1.11.7
   nvidiaDevicePlugin: v0.20.1
   kueue: 0.20.1
-  # BFCL, which `evaluate` runs for tool calling in a virtualenv of its own.
-  bfcl: 2026.3.23
   # The oldest NVIDIA driver install.sh accepts.
   minNvidiaDriver: 580
 
@@ -41,17 +39,12 @@ images:
   proxy: mlp-proxy
   # Runs Harness code under gVisor, with internet; built like the Sandbox's image.
   runner: mlp-runner
-  # Runs every Pipeline step but training, on the vLLM image, as `distill` and `evaluate` serve
-  # models with it.
-  stages: mlp-stages
-  # Runs finetune on the hf backend: the stages image plus TRL, PEFT and CUDA-enabled torch.
-  trainerHf: mlp-trainer-hf
-  # Runs finetune on the unsloth backend: Unsloth with the TRL and Transformers it supports.
+  # Serves Endpoints with vLLM and runs every Pipeline step but the one below.
+  gpu: mlp-gpu
+  # Trains on the unsloth backend: Unsloth with the TRL and Transformers it supports.
   trainerUnsloth: mlp-trainer-unsloth
   # Builds the Web UI with node and serves its static files with nginx.
   webui: mlp-webui
-  # Endpoints run the upstream vLLM image as is.
-  vllm: vllm/vllm-openai:v0.30.0
   # The daily `mlflow gc` runs the image of the MLflow chart's appVersion; bump with mlflowChart.
   mlflow: burakince/mlflow:3.16.0
   # Set by install.sh to the short git SHA.

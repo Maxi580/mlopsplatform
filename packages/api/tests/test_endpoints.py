@@ -88,7 +88,7 @@ def test_an_endpoint_for_a_base_model_fetches_it_and_serves_it_offline_from_the_
     assert vllm_args(cluster)[:3] == [QWEN, "--served-model-name", "chat"]
     assert contains(vllm_args(cluster), ["--revision", COMMIT])
     [vllm] = pod(cluster)["containers"]
-    assert vllm["image"] == "vllm/vllm-openai:test"
+    assert vllm["image"] == "mlp-gpu:test"
     assert vllm["resources"]["limits"] == {"nvidia.com/gpu": 6}
     assert {"name": "HF_HUB_OFFLINE", "value": "1"} in vllm["env"]
 

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import httpx2 as httpx
 import pytest
 
-mlflow = pytest.importorskip("mlflow", reason="needs the evaluate extra: uv sync --extra evaluate")
+mlflow = pytest.importorskip("mlflow", reason="needs the gpu extra: uv sync --extra gpu")
 
 from mlp_stages import platform_api, served_model  # noqa: E402
 from mlp_stages.distill import main as distill_main  # noqa: E402

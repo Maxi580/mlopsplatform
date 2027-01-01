@@ -86,10 +86,9 @@ spec:
               value: http://ml-pipeline.{{ .Values.namespaces.kubeflow }}.svc.cluster.local:{{ .Values.ports.kfpApi }}
             - name: KUBEFLOW_NAMESPACE
               value: {{ .Values.namespaces.kubeflow }}
-            - name: STAGES_IMAGE
-              value: {{ .Values.images.stages }}:{{ .Values.images.tag }}
-            - name: TRAINER_HF_IMAGE
-              value: {{ .Values.images.trainerHf }}:{{ .Values.images.tag }}
+            # Runs Endpoints and every Pipeline step but training on the `unsloth` backend.
+            - name: GPU_IMAGE
+              value: {{ .Values.images.gpu }}:{{ .Values.images.tag }}
             - name: TRAINER_UNSLOTH_IMAGE
               value: {{ .Values.images.trainerUnsloth }}:{{ .Values.images.tag }}
             - name: MODEL_CACHE_PVC
@@ -110,8 +109,6 @@ spec:
                   fieldPath: metadata.namespace
             - name: DOMAIN
               value: {{ .Values.domain }}
-            - name: VLLM_IMAGE
-              value: {{ .Values.images.vllm }}
             - name: MODEL_CACHE_HOST_PATH
               value: {{ .Values.modelCacheHostPath }}
             # GPU steps and Endpoints wait for their GPUs in this Kueue queue.

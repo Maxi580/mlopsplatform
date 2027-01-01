@@ -38,15 +38,13 @@ def platform_database(settings_configmap_env, tmp_path, monkeypatch):
     monkeypatch.setenv("MLFLOW_BUCKET", "mlflow")
     monkeypatch.setenv("KUBEFLOW_URL", "http://ml-pipeline.test:8888")
     monkeypatch.setenv("KUBEFLOW_NAMESPACE", "kubeflow")
-    monkeypatch.setenv("STAGES_IMAGE", "mlp-stages:real")
-    monkeypatch.setenv("TRAINER_HF_IMAGE", "mlp-trainer-hf:real")
+    monkeypatch.setenv("GPU_IMAGE", "mlp-gpu:real")
     monkeypatch.setenv("TRAINER_UNSLOTH_IMAGE", "mlp-trainer-unsloth:real")
     monkeypatch.setenv("MODEL_CACHE_PVC", "model-cache")
     monkeypatch.setenv("API_URL", "http://api.mlp.test:8000")
     monkeypatch.setenv("SANDBOX_URL", "http://sandbox.mlp.test:8090")
     monkeypatch.setenv("PLATFORM_NAMESPACE", "mlp")
     monkeypatch.setenv("DOMAIN", "platform.test")
-    monkeypatch.setenv("VLLM_IMAGE", "vllm/vllm-openai:real")
     monkeypatch.setenv("MODEL_CACHE_HOST_PATH", "/var/lib/mlp/model-cache")
     monkeypatch.setenv("GPU_QUEUE", "gpu")
     monkeypatch.setenv("GPU_REPORTER_PORT", "8020")
@@ -437,8 +435,8 @@ class FakeCluster:
     """Records Secrets, Kubeflow runs and Endpoints; tests set run, pod and Endpoint states."""
 
     steps = StepEnvironment(
-        stages_image="mlp-stages:test",
-        trainer_images={"hf": "mlp-trainer-hf:test", "unsloth": "mlp-trainer-unsloth:test"},
+        gpu_image="mlp-gpu:test",
+        trainer_unsloth_image="mlp-trainer-unsloth:test",
         model_cache_pvc="model-cache",
         object_store_url="http://seaweedfs.test:8333",
         object_store_bucket="platform",
@@ -449,8 +447,7 @@ class FakeCluster:
     endpoint_environment = EndpointEnvironment(
         namespace="mlp",
         domain="platform.test",
-        vllm_image="vllm/vllm-openai:test",
-        stages_image="mlp-stages:test",
+        gpu_image="mlp-gpu:test",
         model_cache_host_path="/var/lib/mlp/model-cache",
         object_store_url="http://seaweedfs.test:8333",
         mlflow_url="http://mlflow.test",

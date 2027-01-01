@@ -148,10 +148,8 @@ build_images() {
   build_image sandbox "$ROOT" "$ROOT/packages/sandbox/Dockerfile"
   build_image proxy "$ROOT" "$ROOT/packages/proxy/Dockerfile"
   build_image runner "$ROOT" "$ROOT/packages/runner/Dockerfile"
-  build_image stages "$ROOT" "$ROOT/packages/stages/Dockerfile"     --build-arg PYTHON_IMAGE="$(value .images.vllm)" --build-arg STAGES_EXTRA=evaluate \
-    --build-arg BFCL_VERSION="$(value .versions.bfcl)"
-  build_image trainerHf "$ROOT" "$ROOT/packages/stages/Dockerfile" --build-arg STAGES_EXTRA=hf
-  build_image trainerUnsloth "$ROOT" "$ROOT/packages/stages/Dockerfile" --build-arg STAGES_EXTRA=unsloth
+  build_image gpu "$ROOT" "$ROOT/packages/stages/Dockerfile" --target gpu
+  build_image trainerUnsloth "$ROOT" "$ROOT/packages/stages/Dockerfile" --target trainer-unsloth
   build_image webui "$ROOT/packages/interface/webui" "$ROOT/packages/interface/webui/Dockerfile"
 }
 

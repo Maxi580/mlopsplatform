@@ -75,7 +75,8 @@
       "PEANUT",
       "SHADOW",
       "SUPERTUNING",
-      "DEFT"
+      "DEFT",
+      "PACA"
      ],
      "type": "string"
     },
@@ -148,13 +149,13 @@
   "target_modules": {
    "anyOf": [
     {
-     "type": "string"
-    },
-    {
      "items": {
       "type": "string"
      },
      "type": "array"
+    },
+    {
+     "type": "string"
     },
     {
      "type": "null"
@@ -166,13 +167,13 @@
   "exclude_modules": {
    "anyOf": [
     {
-     "type": "string"
-    },
-    {
      "items": {
       "type": "string"
      },
      "type": "array"
+    },
+    {
+     "type": "string"
     },
     {
      "type": "null"
@@ -239,15 +240,17 @@
       "pissa",
       "pissa_niter_[number of iters]",
       "corda",
+      "astra",
       "loftq",
       "orthogonal",
-      "mica"
+      "mica",
+      "nora"
      ],
      "type": "string"
     }
    ],
    "default": true,
-   "description": "How to initialize the weights of the LoRA layers. Passing True (default) results in the default initialization from the reference implementation from Microsoft, with the LoRA B weight being set to 0. This means that without further training, the LoRA adapter will be a no-op. Setting the initialization to False leads to random initialization of LoRA A and B, meaning that LoRA is not a no-op before training; this setting is intended for debugging purposes. Passing `'gaussian'` results in Gaussian initialization scaled by the LoRA rank for linear and layers. Passing `'eva'` results in a data-driven initialization of Explained Variance Adaptation. Passing `'olora'` results in OLoRA initialization. Passing `'pissa'` results in PiSSA initialization. Passing `'pissa_niter_[number of iters]'` initiates Fast-SVD-based PiSSA initialization, where [number of iters] indicates the number of subspace iterations to perform fsvd, and must be a nonnegative integer. Passing `'corda'` results in CorDA initialization. Pass `'loftq'` to use LoftQ initialization. Pass `'orthogonal'` for orthogonal initialization of LoRA A and B. Pass `'mica'` to use MiCA initialization, where B is set to the r left singular vectors of the base weight associated with the smallest singular values, A is set to zero, and B is frozen during training (only A is updated)."
+   "description": "How to initialize the weights of the LoRA layers. Passing True (default) results in the default initialization from the reference implementation from Microsoft, with the LoRA B weight being set to 0. This means that without further training, the LoRA adapter will be a no-op. Setting the initialization to False leads to random initialization of LoRA A and B, meaning that LoRA is not a no-op before training; this setting is intended for debugging purposes. Passing `'gaussian'` results in Gaussian initialization scaled by the LoRA rank for linear and layers. Passing `'eva'` results in a data-driven initialization of Explained Variance Adaptation. Passing `'olora'` results in OLoRA initialization. Passing `'pissa'` results in PiSSA initialization. Passing `'pissa_niter_[number of iters]'` initiates Fast-SVD-based PiSSA initialization, where [number of iters] indicates the number of subspace iterations to perform fsvd, and must be a nonnegative integer. Passing `'corda'` results in CorDA initialization. Passing `'astra'` results in Astra initialization. Pass `'loftq'` to use LoftQ initialization. Pass `'orthogonal'` for orthogonal initialization of LoRA A and B. Pass `'mica'` to use MiCA initialization, where B is set to the r left singular vectors of the base weight associated with the smallest singular values, A is set to zero, and B is frozen during training (only A is updated). Pass 'nora' to use NoRA initialization, which normalizes each column of the randomly initialized LoRA A weight to unit L2 norm and sets the LoRA B weight to zero. Normalization is applied only at initialization; the base weights are unchanged and both A and B remain trainable. The recommended setting is lora_alpha equal to r with use_rslora=False, which keeps a 1:1 ratio and a scaling factor of 1. Currently supported for linear layers and for nn.Parameters targeted with target_parameters."
   },
   "layers_to_transform": {
    "anyOf": [
@@ -270,13 +273,13 @@
   "layers_pattern": {
    "anyOf": [
     {
-     "type": "string"
-    },
-    {
      "items": {
       "type": "string"
      },
      "type": "array"
+    },
+    {
+     "type": "string"
     },
     {
      "type": "null"
@@ -381,7 +384,7 @@
     }
    ],
    "default": {},
-   "description": "The configuration of LoftQ. If this is passed, then LoftQ will be used to quantize the backbone weights and initialize Lora layers. Also set `init_lora_weights='loftq'` in this case."
+   "description": "The configuration of LoftQ. If this is passed, then LoftQ will be used to quantize the backbone weights and initialize Lora layers. Also set `init_lora_weights='loftq'` in this case. LoftQ is only applied to linear layers, including those targeted via `target_parameters`. Embedding and convolutional layers are not supported and use the default LoRA initialization instead. `nn.MultiheadAttention` layers are not supported and raise an error."
   },
   "eva_config": {
    "anyOf": [
@@ -476,6 +479,54 @@
    ],
    "default": null,
    "description": "The configuration of CorDA. If this is passed, then CorDA will be used to build the adapter layers. Also set `init_lora_weights='corda'` in this case."
+  },
+  "astra_config": {
+   "anyOf": [
+    {
+     "properties": {
+      "cache_file": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "covariance_file": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "verbose": {
+       "default": false,
+       "type": "boolean"
+      },
+      "use_float16_for_covariance": {
+       "default": false,
+       "type": "boolean"
+      },
+      "prune_temporary_fields": {
+       "default": true,
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "description": "The configuration of Astra. If this is passed, then Astra will be used to build the adapter layers. Also set `init_lora_weights='astra'` and call `preprocess_astra` before `get_peft_model` in this case."
   },
   "lora_ga_config": {
    "anyOf": [

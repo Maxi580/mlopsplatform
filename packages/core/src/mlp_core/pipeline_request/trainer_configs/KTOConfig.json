@@ -245,8 +245,15 @@
    "description": "Enable TF32 mode on Ampere and newer GPUs. Provides up to 8x speedup with negligible accuracy loss."
   },
   "gradient_checkpointing": {
-   "type": "boolean",
-   "default": true,
+   "anyOf": [
+    {
+     "type": "boolean"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
    "description": "Enable gradient checkpointing to trade compute for memory. Reduces memory at the cost of ~20%% slower training."
   },
   "gradient_checkpointing_kwargs": {
@@ -297,7 +304,7 @@
   "use_liger_kernel": {
    "type": "boolean",
    "default": false,
-   "description": "Enable Liger Kernel optimizations. In DPO, GRPO and KTO, also selects the chunked log-probability path."
+   "description": "Enable Liger Kernel optimizations: transformers patches the model's layers with Liger's Triton kernels. Deprecated in `SFTTrainer`, `DPOTrainer`, `KTOTrainer`, `GRPOTrainer` and `RLOOTrainer`, and will be removed in v2.0.0: use `model_init_kwargs={\"use_kernels\": True}` instead."
   },
   "liger_kernel_config": {
    "anyOf": [
@@ -346,7 +353,7 @@
   "auto_find_batch_size": {
    "type": "boolean",
    "default": false,
-   "description": "Whether to find a batch size that will fit into memory automatically through exponential decay, avoiding CUDA Out-of-Memory errors."
+   "description": "Whether to find a training batch size that will fit into memory automatically through exponential decay, avoiding CUDA Out-of-Memory errors. The evaluation batch size is not adjusted."
   },
   "logging_strategy": {
    "anyOf": [
@@ -932,6 +939,28 @@
             }
            ],
            "default": null
+          },
+          "sp_allow_recurrent_layers": {
+           "anyOf": [
+            {
+             "type": "boolean"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "sp_disable_in_eval": {
+           "anyOf": [
+            {
+             "type": "boolean"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
           }
          },
          "type": "object"
@@ -1264,11 +1293,14 @@
      "type": "integer"
     },
     {
+     "type": "string"
+    },
+    {
      "type": "null"
     }
    ],
-   "default": null,
-   "description": "If set, the sequences will be padded to a multiple of this value."
+   "default": "auto",
+   "description": "If set, the sequences will be padded to a multiple of this value. `'auto'` pads to a multiple of 128 on Neuron (AWS Trainium), which compiles once per input shape, and with SDPA attention on NVIDIA GPUs of compute capability 9.x or 10.x (H100, B200), where cuDNN keeps a graph per input shape in host memory. It does not pad elsewhere."
   },
   "precompute_ref_log_probs": {
    "type": "boolean",
@@ -1290,7 +1322,7 @@
   "loss_type": {
    "type": "string",
    "default": "kto",
-   "description": "Type of loss to use."
+   "description": "Type of loss to use. Possible values are: `'kto'`: KTO loss from the [KTO](https://huggingface.co/papers/2402.01306) paper. `'apo_zero_unpaired'`: Unpaired variant of APO-zero loss from the [APO](https://huggingface.co/papers/2408.06266) paper."
   },
   "beta": {
    "type": "number",

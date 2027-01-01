@@ -1,5 +1,6 @@
-# Run with the trainer image's versions:
-# uv run --with trl==X --with peft==Y python -m mlp_core.pipeline_request.generate_trainer_configs
+# Run with the gpu image's versions:
+# uv run --with trl==X --with peft==Y --with transformers==Z \
+#   python -m mlp_core.pipeline_request.generate_trainer_configs
 import dataclasses
 import hashlib
 import json

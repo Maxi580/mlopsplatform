@@ -191,7 +191,7 @@ ALGORITHMS = {
         "config": "DistillationConfig",
         "row_formats": ("prompt_only",),
         "length_setting": "max_completion_length",
-        # The Phase's `teacher` names the Teacher; the trainer image has no vLLM to generate with.
+        # The Phase's `teacher` names the Teacher; vLLM would take GPU memory the two models need.
         "blocked_settings": (
             *BLOCKED_TRAINER_SETTINGS,
             "teacher_model_name_or_path",
@@ -304,29 +304,67 @@ TOOL_PARSERS = {
 REASONING_PARSERS = {"qwen3": "qwen3", "qwen3_moe": "qwen3"}
 # The tool-call parsers built into the pinned vLLM; no parser plugins are allowed (#16).
 VLLM_TOOL_PARSERS = (
+    "apertus",
+    "beam",
+    "cohere_command3",
+    "cohere_command4",
     "deepseek_v3",
     "deepseek_v31",
+    "deepseek_v32",
+    "deepseek_v4",
+    "deepseek_v41",
+    "dots",
+    "ernie45",
+    "functiongemma",
+    "gemma4",
+    "gigachat3",
     "glm45",
+    "glm47",
     "granite",
     "granite-20b-fc",
+    "granite4",
+    "granite_toolcall_parser",
     "hermes",
+    "hf",
     "hunyuan_a13b",
+    "hy_v3",
+    "hy_v4",
+    "inkling",
     "internlm",
-    "jamba",
+    "k2_horizon",
     "kimi_k2",
+    "kimi_k3",
+    "lfm2",
+    "ling3",
     "llama3_json",
     "llama4_json",
     "llama4_pythonic",
-    "minimax",
+    "longcat",
+    "mimo",
+    "minicpm5",
+    "minimax_m2",
+    "minimax_m3",
     "mistral",
+    "muse",
+    "muse_glimmer",
+    "musespark",
+    "olmo3",
     "openai",
     "phi4_mini_json",
+    "plamo3",
+    "poolside_v1",
     "pythonic",
     "qwen3_coder",
+    "qwen3_json",
     "qwen3_xml",
+    "ripple",
     "seed_oss",
     "step3",
+    "step3p5",
+    "step5",
     "xlam",
+    "zaya",
+    "zaya_xml",
 )
 # The `--max-lora-rank` values vLLM accepts; an Adapter is served with the smallest that fits.
 VLLM_LORA_RANKS = (1, 8, 16, 32, 64, 128, 256, 320, 512)
@@ -384,7 +422,7 @@ CALIBRATION_SOURCE = {
     "file": "calibration.json.gz",
 }
 # The Speculator types `speculate` trains with `speculators`, each served with its own method.
-SPECULATORS = ("eagle3", "dflash", "dspark", "peagle")
+SPECULATORS = ("eagle3", "dflash", "dspark")
 # A Pipeline's Speculators are versions of the Registered Model `<pipeline>-speculator`.
 SPECULATOR_MODEL_NAME = "{pipeline}-speculator"
 # `speculate` defaults: conversations, tokens per conversation, epochs, learning rate, and the
@@ -397,28 +435,26 @@ SPECULATE_DRAFT_VOCAB_SIZE = 32000
 SPECULATE_ROW_FORMATS = ("messages",)
 # Where `speculators` training points at the epoch it kept as its best.
 SPECULATE_BEST_CHECKPOINT = "checkpoint_best"
-# What the `speculators` launcher sets: the endpoint the hidden-state connector is reached through,
-# and few BLAS threads per process, so they don't crowd vLLM off the cores.
+# What the `speculators` launcher sets: few BLAS threads per process, so they don't crowd vLLM off
+# the cores.
 SPECULATE_ENVIRONMENT = {
-    "VLLM_ENABLE_SCALE_OUT_ENDPOINTS": "1",
     "OMP_NUM_THREADS": "1",
     "OPENBLAS_NUM_THREADS": "1",
     "MKL_NUM_THREADS": "1",
     "RAYON_NUM_THREADS": "2",
 }
-# Endpoint speculative method -> its vLLM speculative config; P-EAGLE drafts its tokens at once.
+# Endpoint speculative method -> its vLLM speculative config.
 SPECULATIVE_METHODS = {
     "ngram": {"method": "ngram"},
     "draft": {"method": "draft_model"},
     "eagle3": {"method": "eagle3"},
     "dflash": {"method": "dflash"},
     "dspark": {"method": "dspark"},
-    "peagle": {"method": "eagle3", "parallel_drafting": True},
 }
 SPECULATIVE_TOKENS = 3
 # Where forms start for a serving option that doesn't depend on the model: vLLM's own default.
 SERVING_MAX_NUM_SEQS = 256
-# vLLM's GPU Share if a size is unknown, as its own 0.9 would leave a shared GPU no room.
+# vLLM's GPU Share if a size is unknown, as by default it takes the whole GPU.
 SERVING_GPU_MEMORY_UTILIZATION = 0.3
 # The same for the Stages that hold the Pipeline's `gpu_share`.
 GPU_SHARE = 0.5
@@ -1168,7 +1204,8 @@ BENCHMARKS = {
         "size_bytes": 0,
     },
 }
-# BFCL pins libraries the other harnesses can't share, so it lives in a virtualenv of its own.
+# EvalScope and BFCL pin libraries that clash with vLLM's, so each has an environment of its own.
+EVALSCOPE_PYTHON = "/opt/evalscope/bin/python"
 BFCL_PYTHON = "/opt/bfcl/bin/python"
 # Where the Model Cache holds benchmark datasets, under `<harness>/<task>/`.
 BENCHMARKS_DIRECTORY = "benchmarks"

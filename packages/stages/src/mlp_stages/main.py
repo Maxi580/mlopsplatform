@@ -6,7 +6,7 @@ import sys
 from mlp_core import config
 from mlp_stages.redaction import redact_output
 
-# Step -> its function, imported on use: the trainer libraries exist only in the trainer images.
+# Step -> its function, imported on use: each image has the libraries of its own steps only.
 STEPS = {
     "fetch": "mlp_stages.operations.fetch:fetch",
     "cleanup": "mlp_stages.operations.cleanup:cleanup",

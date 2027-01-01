@@ -245,8 +245,15 @@
    "description": "Enable TF32 mode on Ampere and newer GPUs. Provides up to 8x speedup with negligible accuracy loss."
   },
   "gradient_checkpointing": {
-   "type": "boolean",
-   "default": true,
+   "anyOf": [
+    {
+     "type": "boolean"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
    "description": "Enable gradient checkpointing to trade compute for memory. Reduces memory at the cost of ~20%% slower training."
   },
   "gradient_checkpointing_kwargs": {
@@ -297,7 +304,7 @@
   "use_liger_kernel": {
    "type": "boolean",
    "default": false,
-   "description": "Enable Liger Kernel optimizations. In DPO, GRPO and KTO, also selects the chunked log-probability path."
+   "description": "Enable Liger Kernel optimizations: transformers patches the model's layers with Liger's Triton kernels. Deprecated in `SFTTrainer`, `DPOTrainer`, `KTOTrainer`, `GRPOTrainer` and `RLOOTrainer`, and will be removed in v2.0.0: use `model_init_kwargs={\"use_kernels\": True}` instead."
   },
   "liger_kernel_config": {
    "anyOf": [
@@ -346,7 +353,7 @@
   "auto_find_batch_size": {
    "type": "boolean",
    "default": false,
-   "description": "Whether to find a batch size that will fit into memory automatically through exponential decay, avoiding CUDA Out-of-Memory errors."
+   "description": "Whether to find a training batch size that will fit into memory automatically through exponential decay, avoiding CUDA Out-of-Memory errors. The evaluation batch size is not adjusted."
   },
   "logging_strategy": {
    "anyOf": [
@@ -932,6 +939,28 @@
             }
            ],
            "default": null
+          },
+          "sp_allow_recurrent_layers": {
+           "anyOf": [
+            {
+             "type": "boolean"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "sp_disable_in_eval": {
+           "anyOf": [
+            {
+             "type": "boolean"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
           }
          },
          "type": "object"
@@ -1274,11 +1303,14 @@
      "type": "integer"
     },
     {
+     "type": "string"
+    },
+    {
      "type": "null"
     }
    ],
-   "default": null,
-   "description": "If set, the sequences will be padded to a multiple of this value."
+   "default": "auto",
+   "description": "If set, the sequences will be padded to a multiple of this value. `'auto'` pads to a multiple of 128 on Neuron (AWS Trainium), which compiles once per input shape, and with SDPA attention on NVIDIA GPUs of compute capability 9.x or 10.x (H100, B200), where cuDNN keeps a graph per input shape in host memory. It does not pad elsewhere."
   },
   "precompute_ref_log_probs": {
    "type": "boolean",
@@ -1305,7 +1337,7 @@
    "default": [
     "sigmoid"
    ],
-   "description": "Type of loss to use. Possible values are: `'sigmoid'`, `'hinge'`, `'ipo'`, `'exo_pair'`, `'nca_pair'`, `'robust'`, `'bco_pair'`, `'sppo_hard'`, `'aot'`, `'aot_unpaired'`, `'apo_zero'`, `'apo_down'`, `'discopop'`, `'sft'`, `'sigmoid_norm'`. If multiple loss types are provided, they will be combined using the weights specified in `loss_weights`."
+   "description": "Type of loss to use. Possible values are: `'sigmoid'`, `'hinge'`, `'ipo'`, `'exo_pair'`, `'nca_pair'`, `'robust'`, `'bco_pair'`, `'sppo_hard'`, `'aot'`, `'aot_unpaired'`, `'apo_zero'`, `'apo_down'`, `'discopop'`, `'sft'`, `'sigmoid_norm'`, `'udpo'`. If multiple loss types are provided, they will be combined using the weights specified in `loss_weights`."
   },
   "loss_weights": {
    "anyOf": [
@@ -1337,7 +1369,7 @@
   "f_divergence_type": {
    "type": "string",
    "default": "reverse_kl",
-   "description": "f-divergence regularizer between policy and reference (f-DPO paper). Possible values are: `reverse_kl` (default), `forward_kl`, `js_divergence`, `alpha_divergence`. Only the loss types built on the chosen-rejected reward difference support a non-default value: `'sigmoid'`, `'sigmoid_norm'`, `'hinge'`, `'ipo'`, `'exo_pair'`, `'robust'`, `'discopop'`, `'sft'`. The other loss types have no valid f-divergence generalization and are rejected with a non-default value."
+   "description": "f-divergence regularizer between policy and reference (f-DPO paper). Possible values are: `reverse_kl` (default), `forward_kl`, `js_divergence`, `alpha_divergence`. Only the loss types built on the chosen-rejected reward difference support a non-default value: `'sigmoid'`, `'sigmoid_norm'`, `'hinge'`, `'ipo'`, `'exo_pair'`, `'robust'`, `'discopop'`, `'sft'`, `'udpo'`. The other loss types have no valid f-divergence generalization and are rejected with a non-default value."
   },
   "f_alpha_divergence_coef": {
    "type": "number",
@@ -1347,7 +1379,7 @@
   "label_smoothing": {
    "type": "number",
    "default": 0.0,
-   "description": "Label smoothing parameter used in Robust DPO and EXO. In Robust DPO, it is interpreted as the probability that a preference label is flipped and must lie in [0.0, 0.5); a typical value recommended by the Robust DPO paper is 0.1. In EXO, it corresponds to the \u03b5 label smoothing parameter, for which the paper recommends a typical value of 1e-3."
+   "description": "Label smoothing parameter used in Robust DPO, UDPO and EXO. In Robust DPO and UDPO, it is interpreted as the probability \u03b5 that a preference label is flipped and must lie in [0.0, 0.5); a typical value recommended by the Robust DPO paper is 0.1. UDPO uses it to set a = \u03b5 / (1 - \u03b5), and the UDPO paper recommends a = 0.8, that is \u03b5 = 4/9. In EXO, it corresponds to the \u03b5 label smoothing parameter, for which the paper recommends a typical value of 1e-3."
   },
   "beta": {
    "type": "number",

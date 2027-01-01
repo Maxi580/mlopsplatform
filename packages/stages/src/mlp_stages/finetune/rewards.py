@@ -19,8 +19,8 @@ def reward_function(name: str, source: str):
         completions,
         completion_ids,
         trainer_state,
-        log_extra=None,
-        log_metric=None,
+        log_extra,
+        log_metric,
         **columns,
     ) -> list[float | None]:
         """Each completion's reward; one that fails scores 0.0 and is counted and reported."""
@@ -38,14 +38,7 @@ def reward_function(name: str, source: str):
             scores.append(reward)
             if failure:
                 failures.append(failure)
-        metric = f"rewards/{name}/errors"
-        if log_metric is not None:
-            log_metric(metric, len(failures))
-        else:
-            # TRL before 1.0, which Unsloth trains with, has none; the trainer's Run is active.
-            import mlflow
-
-            mlflow.log_metric(metric, len(failures), step=trainer_state.global_step)
+        log_metric(f"rewards/{name}/errors", len(failures))
         if failures:
             print(
                 f"Reward `{name}` failed on {len(failures)} of {len(results)} completions; "

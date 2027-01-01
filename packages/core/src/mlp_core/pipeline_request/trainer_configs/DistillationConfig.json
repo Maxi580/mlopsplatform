@@ -245,8 +245,15 @@
    "description": "Enable TF32 mode on Ampere and newer GPUs. Provides up to 8x speedup with negligible accuracy loss."
   },
   "gradient_checkpointing": {
-   "type": "boolean",
-   "default": true,
+   "anyOf": [
+    {
+     "type": "boolean"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
    "description": "Enable gradient checkpointing to trade compute for memory. Reduces memory at the cost of ~20%% slower training."
   },
   "gradient_checkpointing_kwargs": {
@@ -297,7 +304,7 @@
   "use_liger_kernel": {
    "type": "boolean",
    "default": false,
-   "description": "Enable Liger Kernel optimizations. In DPO, GRPO and KTO, also selects the chunked log-probability path."
+   "description": "Enable Liger Kernel optimizations: transformers patches the model's layers with Liger's Triton kernels. Deprecated in `SFTTrainer`, `DPOTrainer`, `KTOTrainer`, `GRPOTrainer` and `RLOOTrainer`, and will be removed in v2.0.0: use `model_init_kwargs={\"use_kernels\": True}` instead."
   },
   "liger_kernel_config": {
    "anyOf": [
@@ -346,7 +353,7 @@
   "auto_find_batch_size": {
    "type": "boolean",
    "default": false,
-   "description": "Whether to find a batch size that will fit into memory automatically through exponential decay, avoiding CUDA Out-of-Memory errors."
+   "description": "Whether to find a training batch size that will fit into memory automatically through exponential decay, avoiding CUDA Out-of-Memory errors. The evaluation batch size is not adjusted."
   },
   "logging_strategy": {
    "anyOf": [
@@ -932,6 +939,28 @@
             }
            ],
            "default": null
+          },
+          "sp_allow_recurrent_layers": {
+           "anyOf": [
+            {
+             "type": "boolean"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
+          },
+          "sp_disable_in_eval": {
+           "anyOf": [
+            {
+             "type": "boolean"
+            },
+            {
+             "type": "null"
+            }
+           ],
+           "default": null
           }
          },
          "type": "object"
@@ -1002,16 +1031,9 @@
    "description": "If True (default), the data loader yields batches in the order workers were dispatched. Set to False to yield batches as soon as they are ready, reducing tail latency for IterableDataset streaming workloads. Requires PyTorch >= 2.6."
   },
   "remove_unused_columns": {
-   "anyOf": [
-    {
-     "type": "boolean"
-    },
-    {
-     "type": "null"
-    }
-   ],
+   "type": "boolean",
    "default": false,
-   "description": "Whether to only keep the column 'prompt' in the dataset. The trainer consumes the raw prompt column and generates completions on-policy, so it defaults to `False`."
+   "description": "Whether to remove dataset columns other than 'prompt', 'image', 'images', 'teacher_id', and 'environment'."
   },
   "label_names": {
    "anyOf": [
@@ -1217,7 +1239,7 @@
     }
    ],
    "default": null,
-   "description": "Keyword arguments for `AutoModelForCausalLM.from_pretrained`, used when the `model` argument of the trainer is provided as a string. The `revision` value is also used when loading the processing class."
+   "description": "Keyword arguments for `AutoModelForCausalLM.from_pretrained`, used when the `model` argument of the `DistillationTrainer` is provided as a string. The `revision` value is also used when loading the processing class."
   },
   "trust_remote_code": {
    "type": "boolean",
@@ -1227,6 +1249,12 @@
   "teacher_model_name_or_path": {
    "anyOf": [
     {
+     "additionalProperties": {
+      "type": "string"
+     },
+     "type": "object"
+    },
+    {
      "type": "string"
     },
     {
@@ -1234,7 +1262,7 @@
     }
    ],
    "default": null,
-   "description": "Model name or path for the teacher model."
+   "description": "Model name or path for the teacher model. Used when the teacher is loaded locally. A mapping from teacher ID to model name or path uses several teachers, where the `teacher_id` column of each row selects its teacher."
   },
   "teacher_model_revision": {
    "anyOf": [
@@ -1262,7 +1290,7 @@
     }
    ],
    "default": null,
-   "description": "Keyword arguments for `AutoModelForCausalLM.from_pretrained` when instantiating the teacher."
+   "description": "Keyword arguments passed to `AutoModelForCausalLM.from_pretrained` when instantiating the teacher model from a string. When `teacher_model_name_or_path` is a mapping, provide a mapping from teacher ID to loading kwargs instead, e.g., `{'math': {'dtype': 'bfloat16'}, 'code': {'revision': 'main'}}`. Omitted teachers use the default loading kwargs."
   },
   "disable_dropout": {
    "type": "boolean",
@@ -1279,7 +1307,7 @@
     }
    ],
    "default": 512,
-   "description": "Maximum number of tokens to generate per completion."
+   "description": "Maximum number of tokens to generate per completion during on-policy generation. With `tools` or `environment_factory`, it caps the whole multi-turn completion after the prompt (all model turns plus tool results)."
   },
   "ds3_gather_for_generation": {
    "type": "boolean",
@@ -1287,14 +1315,7 @@
    "description": "This setting applies to DeepSpeed ZeRO-3. If enabled, the policy model weights are gathered for generation, improving generation speed. However, disabling this option allows training models that exceed the VRAM capacity of a single GPU, albeit at the cost of slower generation. Disabling this option is not compatible with vLLM generation."
   },
   "shuffle_dataset": {
-   "anyOf": [
-    {
-     "type": "boolean"
-    },
-    {
-     "type": "null"
-    }
-   ],
+   "type": "boolean",
    "default": true,
    "description": "Whether to shuffle the training dataset."
   },
@@ -1304,16 +1325,19 @@
      "type": "integer"
     },
     {
+     "type": "string"
+    },
+    {
      "type": "null"
     }
    ],
-   "default": null,
-   "description": "If set, the prompts ids and completions ids will be padded to a multiple of this value."
+   "default": "auto",
+   "description": "If set, the prompts ids and completions ids will be padded to a multiple of this value. `'auto'` pads to a multiple of 128 on Neuron (AWS Trainium), which compiles once per input shape, and with SDPA attention on NVIDIA GPUs of compute capability 9.x or 10.x (H100, B200), where cuDNN keeps a graph per input shape in host memory. It does not pad elsewhere."
   },
   "temperature": {
    "type": "number",
    "default": 1.0,
-   "description": "Temperature for sampling and loss computation. Higher values produce softer distributions."
+   "description": "Temperature for sampling during generation and for computing the distillation loss. Higher values produce softer probability distributions."
   },
   "top_p": {
    "type": "number",
@@ -1428,7 +1452,7 @@
     }
    ],
    "default": null,
-   "description": "Base URL for the student vLLM server."
+   "description": "Base URL for the student vLLM server. If provided, `vllm_server_host` and `vllm_server_port` are ignored."
   },
   "vllm_server_host": {
    "type": "string",
@@ -1475,7 +1499,7 @@
   "beta": {
    "type": "number",
    "default": 1.0,
-   "description": "Interpolation coefficient for the Generalized JSD loss. 0.0 = forward KL, 0.5 = JSD, 1.0 = reverse KL. Unlike GRPO's `beta` (a KL-penalty coefficient against a reference model), here it selects the divergence itself; there is no reference-model KL penalty."
+   "description": "Interpolation coefficient for the Generalized Jensen-Shannon Divergence loss. When `0.0`, the loss is the forward KL divergence. When `1.0`, the loss is the reverse KL divergence. When `0.5`, it is the standard JSD. Unlike GRPO's `beta` (a KL-penalty coefficient against a reference model), here it selects the divergence itself; there is no reference-model KL penalty."
   },
   "max_tool_calling_iterations": {
    "anyOf": [
@@ -1487,7 +1511,7 @@
     }
    ],
    "default": null,
-   "description": "Maximum number of tool-calling turns when training an agent. If `None`, there is no limit and generation stops when the model generates a response turn with no tool calls or when the total response length reaches `max_model_length`."
+   "description": "Maximum number of tool-calling turns when training an agent. If `None`, there is no limit and generation stops when the model generates a response turn with no tool calls, when the completion (all turns and tool results) reaches `max_completion_length` tokens, or when the full sequence reaches the model's maximum length (`vllm_max_model_length` with `vllm_mode=\"colocate\"`, the model's `max_position_embeddings` otherwise). When the limit is reached, the tool calls of the last generated turn are not executed and the completion ends with that turn, so a final tool call (for example one that submits an answer) is never executed."
   },
   "log_completions": {
    "type": "boolean",

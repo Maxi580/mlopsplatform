@@ -139,7 +139,7 @@ def test_speculate_trains_offline_on_a_gpu(logged_in_api, cluster):
     submit(logged_in_api, speculating())
 
     step = container(cluster, "speculate")
-    assert step["image"] == "mlp-stages:test"
+    assert step["image"] == "mlp-gpu:test"
     assert step["command"] == ["mlp-stage", "speculate"]
     assert step["resources"]["accelerator"]["resourceCount"] == "10"
     assert {"name": "HF_HUB_OFFLINE", "value": "1"} in step["env"]

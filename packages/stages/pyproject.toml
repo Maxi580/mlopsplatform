@@ -2,20 +2,34 @@
 name = "mlp-stages"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["mlp-core", "huggingface-hub>=1.31,<2", "boto3", "httpx2", "jsonschema"]
+dependencies = ["mlp-core", "huggingface-hub>=2,<3", "boto3", "httpx2", "jsonschema"]
 
 [project.optional-dependencies]
-# The trainer-hf image: finetune with TRL + PEFT (bitsandbytes for QLoRA), logging to MLflow;
-# grpo and rloo generate on vLLM in the same process, the version TRL supports and Endpoints run;
-# sweep searches with Optuna.
-hf = ["trl>=1.14", "peft", "torch", "mlflow-skinny", "bitsandbytes", "optuna", "vllm==0.30.0; sys_platform == 'linux'"]
-# The trainer-unsloth image: Unsloth patches TRL and Transformers, so it pins the releases it
-# supports; grpo and rloo generate on `hf`'s vLLM, started by Unsloth to share the Adapter's weights.
-unsloth = ["unsloth>=2026.10.1", "mlflow-skinny", "bitsandbytes", "optuna", "vllm==0.30.0; sys_platform == 'linux'"]
-# The stages image: fetch downloads benchmarks and evaluate runs them with lm-eval and EvalScope
-# against vLLM, which the image's vLLM base provides; quantize merges Adapters with PEFT and
-# quantizes with llm-compressor; speculate trains Speculators with speculators.
-evaluate = ["lm-eval[api,ifeval]>=0.4.13", "evalscope>=1.12", "mlflow-skinny", "guidellm>=0.7.4; sys_platform == 'linux'", "llmcompressor>=0.14", "peft", "speculators>=0.8"]
+# The gpu image: serves with vLLM, trains with TRL + PEFT, quantizes with llm-compressor, speculates
+# and evaluates; the exact pins are releases whose requirements fit this vLLM's.
+gpu = [
+    "vllm==0.35.0; sys_platform == 'linux'",
+    "runai-model-streamer[s3]>=0.17.1; sys_platform == 'linux'",
+    "torch==2.14.0",
+    "transformers==5.21.0",
+    "trl==1.21.0",
+    "peft==0.22.0",
+    "bitsandbytes==0.51.0",
+    "llmcompressor==0.15.0",
+    "compressed-tensors==0.20.1",
+    "optuna",
+    "speculators>=0.10",
+    "lm-eval[api,ifeval]>=0.4.13",
+    "guidellm==0.9.0; sys_platform == 'linux'",
+    "mlflow-skinny",
+]
+# The gpu image's environments for two benchmarks, which clash with vLLM's and reach it over HTTP.
+evalscope = ["evalscope>=1.16"]
+# Its qwen-agent imports soundfile without depending on it.
+bfcl = ["bfcl-eval==2026.3.23", "soundfile"]
+# The trainer-unsloth image: Unsloth patches TRL and Transformers, so it caps their releases; grpo
+# and rloo generate on the gpu image's vLLM, started by Unsloth to share the Adapter's weights.
+unsloth = ["unsloth==2026.12.18; sys_platform == 'linux'", "mlflow-skinny", "bitsandbytes", "optuna", "vllm==0.35.0; sys_platform == 'linux'"]
 
 [project.scripts]
 mlp-stage = "mlp_stages.main:main"

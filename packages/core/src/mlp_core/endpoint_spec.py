@@ -169,7 +169,7 @@ def vllm_args(
     # 2. The serving options that are set; a boolean one is switched on or off explicitly.
     not_vllm = {"model", "tool_parser", "speculative", *HarnessOptions.model_fields}
     options = spec.model_dump(exclude=not_vllm, exclude_none=True)
-    # Leaving out the flag would give vLLM's 0.9, far more than the GPU Share it requests.
+    # Leaving out the flag would give vLLM all of the GPU, not the GPU Share it requests.
     options["gpu_memory_utilization"] = serving_share(spec)
     for option, value in options.items():
         flag = VLLM_FLAGS.get(option, option.replace("_", "-"))

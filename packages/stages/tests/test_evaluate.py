@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-mlflow = pytest.importorskip("mlflow", reason="needs the evaluate extra: uv sync --extra evaluate")
+mlflow = pytest.importorskip("mlflow", reason="needs the gpu extra: uv sync --extra gpu")
 
 from mlp_core import config  # noqa: E402
 from mlp_stages import served_model  # noqa: E402
@@ -290,7 +290,11 @@ def test_an_evalscope_benchmark_runs_against_chat_completions_from_the_model_cac
     step.run(BASE_MODEL, benchmarks=["evalscope:mbpp_plus"], limit=5)
 
     [command] = step.harnesses.commands
-    assert command[:3] == [sys.executable, "-m", "mlp_stages.evaluate.evalscope_harness"]
+    assert command[:3] == [
+        config.EVALSCOPE_PYTHON,
+        "-m",
+        "mlp_stages.evaluate.evalscope_harness",
+    ]
     task_config = json.loads(command[-1])
     assert task_config["model"] == "qwen-sft"
     assert task_config["eval_type"] == "openai_api"

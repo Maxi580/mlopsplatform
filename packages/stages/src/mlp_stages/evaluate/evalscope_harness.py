@@ -7,7 +7,7 @@ from mlp_stages.sandbox import run_in_sandbox
 
 
 def main() -> None:
-    """`python -m mlp_stages.evaluate.evalscope_harness <TaskConfig JSON>`: runs EvalScope."""
+    """`<EvalScope python> -m mlp_stages.evaluate.evalscope_harness <TaskConfig JSON>`."""
     score_code_in_sandbox()
     from evalscope import TaskConfig, run_task
 
@@ -53,8 +53,13 @@ def run_command(
 
 def harness_run(model_settings: dict, task: str, output: Path) -> list[str]:
     # Its datasets come from MODELSCOPE_CACHE, which the benchmark's environment points at.
-    task_config = {**model_settings, "datasets": [task], "work_dir": str(output)}
-    return [sys.executable, "-m", __name__, json.dumps({**task_config, "no_timestamp": True})]
+    task_config = {
+        **model_settings,
+        "datasets": [task],
+        "work_dir": str(output),
+        "no_timestamp": True,
+    }
+    return [config.EVALSCOPE_PYTHON, "-m", __name__, json.dumps(task_config)]
 
 
 def read_metrics(task: str, output: Path) -> dict[str, float]:

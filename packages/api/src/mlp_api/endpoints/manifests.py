@@ -31,7 +31,7 @@ def endpoint_manifests(
         init_containers.append(
             {
                 "name": "fetch",
-                "image": environment.stages_image,
+                "image": environment.gpu_image,
                 "command": ["mlp-stage", "fetch", model_cache_size, references],
                 "env": [{"name": "HF_HOME", "value": config.MODEL_CACHE_PATH}],
                 "volumeMounts": [model_cache],
@@ -43,7 +43,7 @@ def endpoint_manifests(
         init_containers.append(
             {
                 "name": "download",
-                "image": environment.stages_image,
+                "image": environment.gpu_image,
                 "command": ["mlp-stage", "download", *files],
                 "env": [
                     {"name": "S3_ENDPOINT_URL", "value": environment.object_store_url},
@@ -66,7 +66,7 @@ def endpoint_manifests(
         }
     vllm = {
         "name": "vllm",
-        "image": environment.vllm_image,
+        "image": environment.gpu_image,
         "command": ["vllm", "serve"],
         "args": args,
         "env": [{"name": variable, "value": value} for variable, value in env.items()],

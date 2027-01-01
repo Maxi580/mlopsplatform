@@ -15,9 +15,9 @@ from mlp_core.settings import Settings
 class StepEnvironment:
     """The images and storage of the steps, from the API's environment; tests make their own."""
 
-    stages_image: str
-    # Training backend -> its trainer image.
-    trainer_images: dict[str, str]
+    # Runs every step but training on the `unsloth` backend.
+    gpu_image: str
+    trainer_unsloth_image: str
     model_cache_pvc: str
     object_store_url: str
     object_store_bucket: str
@@ -30,11 +30,8 @@ class StepEnvironment:
     @classmethod
     def from_environment(cls) -> "StepEnvironment":
         return cls(
-            stages_image=os.environ["STAGES_IMAGE"],
-            trainer_images={
-                "hf": os.environ["TRAINER_HF_IMAGE"],
-                "unsloth": os.environ["TRAINER_UNSLOTH_IMAGE"],
-            },
+            gpu_image=os.environ["GPU_IMAGE"],
+            trainer_unsloth_image=os.environ["TRAINER_UNSLOTH_IMAGE"],
             model_cache_pvc=os.environ["MODEL_CACHE_PVC"],
             object_store_url=os.environ["S3_ENDPOINT_URL"],
             object_store_bucket=os.environ["S3_BUCKET"],
@@ -42,6 +39,9 @@ class StepEnvironment:
             sandbox_url=os.environ["SANDBOX_URL"],
             gpu_queue=os.environ["GPU_QUEUE"],
         )
+
+    def trainer_image(self, backend: str) -> str:
+        return self.trainer_unsloth_image if backend == "unsloth" else self.gpu_image
 
 
 @dataclass(frozen=True)
@@ -71,7 +71,7 @@ def compile_pipeline(
 
     @dsl.container_component
     def cleanup():
-        return dsl.ContainerSpec(image=steps.stages_image, command=["mlp-stage", "cleanup"])
+        return dsl.ContainerSpec(image=steps.gpu_image, command=["mlp-stage", "cleanup"])
 
     @dsl.pipeline(name=request.name)
     def pipeline():
@@ -141,7 +141,7 @@ def fetch_step(references: list[str], steps: StepEnvironment, settings: Settings
     @dsl.container_component
     def fetch(model_cache_size: str, references: str):
         return dsl.ContainerSpec(
-            image=steps.stages_image,
+            image=steps.gpu_image,
             command=["mlp-stage", "fetch"],
             args=[model_cache_size, references],
         )
@@ -161,7 +161,7 @@ def distill_step(
     @dsl.container_component
     def distill(pipeline_id: str, request: str, dataset: dsl.OutputPath(str)):
         return dsl.ContainerSpec(
-            image=steps.stages_image,
+            image=steps.gpu_image,
             command=["mlp-stage", "distill"],
             args=[pipeline_id, request, dataset],
         )
@@ -187,7 +187,7 @@ def sweep_step(
     distilled_dataset="",
 ):
     """The step that trains the Sweep's Trials one after another and reports the best parameters."""
-    backend = request.sweep.backend
+    trainer_image = steps.trainer_image(request.sweep.backend)
 
     @dsl.container_component
     def sweep(
@@ -197,7 +197,7 @@ def sweep_step(
         best_parameters: dsl.OutputPath(str),
     ):
         return dsl.ContainerSpec(
-            image=steps.trainer_images[backend],
+            image=trainer_image,
             command=["mlp-stage", "sweep"],
             args=[pipeline_id, request, distilled_dataset, best_parameters],
         )
@@ -228,7 +228,7 @@ def finetune_steps(
     swept="",
 ) -> list:
     """One step per unfinished Phase, handed the previous Model Version and `swept` if it asks."""
-    trainer_image = steps.trainer_images[request.finetune.backend]
+    trainer_image = steps.trainer_image(request.finetune.backend)
 
     @dsl.container_component
     def finetune(
@@ -304,7 +304,7 @@ def quantize_step(
         pipeline_id: str, request: str, finetuned: str, model_version: dsl.OutputPath(str)
     ):
         return dsl.ContainerSpec(
-            image=steps.stages_image,
+            image=steps.gpu_image,
             command=["mlp-stage", "quantize"],
             args=[pipeline_id, request, finetuned, model_version],
         )
@@ -338,7 +338,7 @@ def speculate_step(
         model_version: dsl.OutputPath(str),
     ):
         return dsl.ContainerSpec(
-            image=steps.stages_image,
+            image=steps.gpu_image,
             command=["mlp-stage", "speculate"],
             args=[
                 pipeline_id,
@@ -371,7 +371,7 @@ def evaluate_step(
     @dsl.container_component
     def evaluate(pipeline_id: str, request: str):
         return dsl.ContainerSpec(
-            image=steps.stages_image,
+            image=steps.gpu_image,
             command=["mlp-stage", "evaluate"],
             args=[pipeline_id, request],
         )

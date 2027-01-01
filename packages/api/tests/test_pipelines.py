@@ -152,8 +152,8 @@ def test_the_pipeline_fetches_the_pinned_base_model_and_always_cleans_up(
     assert cleanup["triggerPolicy"]["strategy"] == "ALL_UPSTREAM_TASKS_COMPLETED"
     executors = pipeline["deploymentSpec"]["executors"]
     assert executors["exec-fetch"]["container"]["command"] == ["mlp-stage", "fetch"]
-    assert executors["exec-fetch"]["container"]["image"] == "mlp-stages:test"
-    assert executors["exec-cleanup"]["container"]["image"] == "mlp-stages:test"
+    assert executors["exec-fetch"]["container"]["image"] == "mlp-gpu:test"
+    assert executors["exec-cleanup"]["container"]["image"] == "mlp-gpu:test"
 
 
 def test_fetch_writes_into_the_model_cache(logged_in_api, submittable, cluster):
@@ -629,7 +629,7 @@ def test_a_cancel_during_a_reconcile_stays_cancelled(logged_in_api, submittable,
     assert pipelines(logged_in_api)[0]["status"] == "cancelled"
 
 
-def test_finetune_trains_after_fetch_on_the_backends_trainer_image_on_one_gpu(
+def test_finetune_trains_after_fetch_on_the_gpu_image_on_one_gpu(
     logged_in_api, submittable, cluster
 ):
     pipeline_id = submit(logged_in_api).json()["id"]
@@ -638,7 +638,7 @@ def test_finetune_trains_after_fetch_on_the_backends_trainer_image_on_one_gpu(
     finetune = pipeline["components"]["comp-exit-handler-1"]["dag"]["tasks"]["finetune"]
     assert finetune["dependentTasks"] == ["fetch"]
     container = pipeline["deploymentSpec"]["executors"]["exec-finetune"]["container"]
-    assert container["image"] == "mlp-trainer-hf:test"
+    assert container["image"] == "mlp-gpu:test"
     assert container["command"] == ["mlp-stage", "finetune"]
     assert container["resources"]["accelerator"]["resourceType"] == "nvidia.com/gpu"
     assert container["resources"]["accelerator"]["resourceCount"] == "10"

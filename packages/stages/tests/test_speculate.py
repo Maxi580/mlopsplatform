@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-mlflow = pytest.importorskip("mlflow", reason="needs the evaluate extra: uv sync --extra evaluate")
+mlflow = pytest.importorskip("mlflow", reason="needs the gpu extra: uv sync --extra gpu")
 
 from mlp_stages import model_versions  # noqa: E402
 from mlp_stages.main import main  # noqa: E402
