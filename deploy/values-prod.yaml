@@ -1,5 +1,7 @@
-# The DNS name clients reach this host under, e.g. a cloud VM's free DNS name.
+# The DNS name clients reach this host under.
 domain: ""
+# On a private network: secret.
+certificate: acme
 
 settings:
   model_cache_size: 400Gi

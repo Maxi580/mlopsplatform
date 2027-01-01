@@ -2,14 +2,19 @@
 # values-<env>.yaml override only what differs per environment.
 
 domain: ""
-# Names or IPs for the certificate to cover, beside the domain, localhost and 127.0.0.1.
+# Where the HTTPS certificate comes from:
+# - secret: install.sh renews the Secret `mlp-tls` with its own CA, for the domain, localhost,
+#   127.0.0.1 and extraAddresses. To use your own, replace it once installed and delete `mlp-ca`.
+# - acme: Let's Encrypt, for the domain alone; the server must be public on port 443. Names under
+#   cloudapp.azure.com share one rate limit, so give a server there a DNS name of its own.
+certificate: secret
+# More names or IPs the platform is opened at.
 extraAddresses: []
 
 namespaces:
   platform: mlp
   kubeflow: kubeflow
   mlflow: mlflow
-  certManager: cert-manager
   kubeSystem: kube-system
   kueue: kueue-system
 
@@ -18,9 +23,8 @@ versions:
   nerdctl: 2.4.0
   buildkit: v0.33.1
   helm: v3.22.0
-  certManager: v1.21.2
-  kfp: 2.17.2
-  mlflowChart: 1.11.7
+  kfp: 2.18.3
+  mlflow: 3.19.0
   nvidiaDevicePlugin: v0.20.1
   kueue: 0.20.1
   # The oldest NVIDIA driver install.sh accepts.
@@ -31,7 +35,7 @@ images:
   uv: ghcr.io/astral-sh/uv:0.12.22
   node: node:22-alpine
   nginx: nginxinc/nginx-unprivileged:1.29-alpine
-  postgres: postgres:17
+  postgres: pgvector/pgvector:pg17
   api: mlp-api
   # Runs snippets under gVisor; Python only, with the packages the image pins.
   sandbox: mlp-sandbox
@@ -45,8 +49,6 @@ images:
   trainerUnsloth: mlp-trainer-unsloth
   # Builds the Web UI with node and serves its static files with nginx.
   webui: mlp-webui
-  # The daily `mlflow gc` runs the image of the MLflow chart's appVersion; bump with mlflowChart.
-  mlflow: burakince/mlflow:3.16.0
   # Set by install.sh to the short git SHA.
   tag: ""
 
@@ -61,13 +63,13 @@ ports:
   kfpUi: 80
   kfpApi: 8888
   kfpMetadata: 9090
-  mlflow: 80
+  mlflow: 5000
   seaweedfs: 8333
 
 postgres:
-  user: mlp
-  database: platform
   storage: 10Gi
+  # Each belongs to a user of the same name; the chart and install.sh use these names.
+  databases: [platform, mlflow, keycloak]
 
 # Created in SeaweedFS next to KFP's own mlpipeline bucket.
 buckets: [mlflow, platform]
@@ -86,15 +88,13 @@ runnerMemoryMb: 16384
 memoryMb:
   api: 4096
   gpuReporter: 256
-  postgres: 2048
+  postgres: 1024
   proxy: 2048
   webui: 256
 # k3s evicts pods below these; setting any signal zeroes the rest, so all five keep their defaults
 # but memory, raised from 100Mi.
 kubeletEvictionHard: "memory.available<10%,nodefs.available<10%,imagefs.available<15%,\
   nodefs.inodesFree<5%,imagefs.inodesFree<5%"
-# When `mlflow gc` purges what was deleted in MLflow, as cron.
-mlflowGcSchedule: "0 3 * * *"
 # install.sh prunes the BuildKit cache down to this size after building.
 buildCacheGb: 50
 # The Kueue queue every GPU workload waits in: KFP GPU steps and Endpoints.
@@ -165,22 +165,38 @@ settings:
   checkpoint_minutes: 30
   speculate_dataloader_workers: 4
 
-# Values for the upstream MLflow chart; install.sh adds the in-cluster hostnames.
+# Values for the official MLflow chart; install.sh adds the addresses its UI is opened at.
 mlflow:
-  backendStore:
-    databaseMigration: true
-    databaseConnectionCheck: true
-    postgres:
-      enabled: true
-      database: mlflow
-    existingDatabaseSecret:
-      name: mlflow-credentials
-  artifactRoot:
-    proxiedArtifactStorage: true
-    s3:
-      enabled: true
-      bucket: mlflow
-      existingSecret:
+  fullnameOverride: mlflow
+  server:
+    value_options:
+      workers: 1
+      # The login at the edge protects MLflow; in-cluster callers use other host names.
+      allowed_hosts: "*"
+  mlflow:
+    backendStoreUriFrom:
+      secretKeyRef:
         name: mlflow-credentials
-  # The edge login protects MLflow; in-cluster callers and kubelet probes use other host names.
-  serverAllowedHosts: ["*"]
+        key: MLFLOW_BACKEND_STORE_URI
+    artifactsDestination: s3://mlflow
+  envFrom:
+    - secretRef:
+        name: mlflow-credentials
+  env:
+    # Nothing of ours uses MLflow's background jobs.
+    - name: MLFLOW_SERVER_ENABLE_JOB_EXECUTION
+      value: "false"
+  resources:
+    limits:
+      memory: 2Gi
+  # The one worker may answer late while it is busy.
+  probes:
+    liveness:
+      timeoutSeconds: 10
+  # MLflow's REST deletes are soft; without it, deleted Runs and experiments would stay forever.
+  garbageCollection:
+    enabled: true
+    schedule: "0 3 * * *"
+    resources:
+      limits:
+        memory: 1Gi

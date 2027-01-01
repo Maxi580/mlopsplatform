@@ -1,0 +1,52 @@
+# MLflow has no login of its own, so only what needs it reaches it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mlflow
+  namespace: {{ .Values.namespaces.mlflow }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespaces.kubeSystem }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [api, proxy]
+        # Every Model Server sends its spans.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchExpressions:
+              - key: mlp-endpoint
+                operator: Exists
+        # Argo labels every pod of a Kubeflow run with its workflow.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespaces.kubeflow }}
+          podSelector:
+            matchExpressions:
+              - key: workflows.argoproj.io/workflow
+                operator: Exists
+        # Kubeflow's API server creates each Pipeline's Run.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespaces.kubeflow }}
+          podSelector:
+            matchLabels:
+              app: ml-pipeline
+        # The nightly `mlflow gc` deletes artifacts through the server.
+        - podSelector: {}
+      ports:
+        - port: {{ .Values.ports.mlflow }}

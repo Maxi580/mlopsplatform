@@ -3,38 +3,17 @@ apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 
 patches:
-  # install.sh creates this Secret with generated keys instead of upstream's defaults.
-  - patch: |-
+  # What Pipelines don't use; the CRDs stay, as the persistence agent watches them. install.sh makes
+  # the Secret mlpipeline-minio-artifact with generated keys.
+  - target:
+      name: "cache-.*|kubeflow-pipelines-cache.*|ml-pipeline-viewer-.*|kubeflow-pipelines-viewer|\
+        ml-pipeline-scheduledworkflow.*|ml-pipeline-visualizationserver|\
+        metadata-writer|kubeflow-pipelines-metadata-writer.*|mlpipeline-minio-artifact"
+    patch: |-
       $patch: delete
-      apiVersion: v1
-      kind: Secret
+      kind: any
       metadata:
-        name: mlpipeline-minio-artifact
-  # metadata-writer only handles KFP v1 pods, and its image is amd64-only.
-  - patch: |-
-      $patch: delete
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: metadata-writer
-  - patch: |-
-      $patch: delete
-      apiVersion: v1
-      kind: ServiceAccount
-      metadata:
-        name: kubeflow-pipelines-metadata-writer
-  - patch: |-
-      $patch: delete
-      apiVersion: rbac.authorization.k8s.io/v1
-      kind: Role
-      metadata:
-        name: kubeflow-pipelines-metadata-writer-role
-  - patch: |-
-      $patch: delete
-      apiVersion: rbac.authorization.k8s.io/v1
-      kind: RoleBinding
-      metadata:
-        name: kubeflow-pipelines-metadata-writer-binding
+        name: any
   - target:
       kind: NetworkPolicy
       name: seaweedfs

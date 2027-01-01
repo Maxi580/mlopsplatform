@@ -3,7 +3,15 @@ kind: ConfigMap
 metadata:
   name: postgres-init
 data:
-  create-mlflow-database.sql: CREATE DATABASE {{ .Values.mlflow.backendStore.postgres.database }};
+  # Run once, on an empty volume, with the passwords in the container's environment.
+  create-databases.sql: |
+    {{- range .Values.postgres.databases }}
+    \getenv password {{ . }}_password
+    CREATE USER {{ . }} PASSWORD :'password';
+    CREATE DATABASE {{ . }} OWNER {{ . }};
+    {{- end }}
+    \connect platform
+    CREATE EXTENSION vector;
 ---
 apiVersion: v1
 kind: Service
@@ -32,28 +40,33 @@ spec:
       containers:
         - name: postgres
           image: {{ .Values.images.postgres }}
+          args: [-c, shared_buffers=256MB]
           resources:
             limits:
               memory: {{ .Values.memoryMb.postgres }}Mi
           env:
-            - name: POSTGRES_USER
-              value: {{ .Values.postgres.user }}
-            - name: POSTGRES_DB
-              value: {{ .Values.postgres.database }}
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: mlp-credentials
                   key: postgresPassword
+            {{- range .Values.postgres.databases }}
+            - name: {{ . }}_password
+              valueFrom:
+                secretKeyRef:
+                  name: mlp-credentials
+                  key: {{ . }}DatabasePassword
+            {{- end }}
             - name: PGPORT
               value: {{ .Values.ports.postgres | quote }}
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
           ports:
             - containerPort: {{ .Values.ports.postgres }}
+          # Over TCP, as the server that runs the SQL above only listens on its socket.
           readinessProbe:
             exec:
-              command: [pg_isready, -U, {{ .Values.postgres.user }}]
+              command: [pg_isready, -h, localhost]
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data

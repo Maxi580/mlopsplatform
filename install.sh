@@ -168,7 +168,7 @@ build_image() {
 # Generated once and reused; Kubeflow and MLflow get copies in their own namespaces.
 create_credentials() {
   log "Creating namespaces and credentials"
-  local platform kubeflow mlflow
+  local platform kubeflow mlflow database passwords=()
   platform=$(value .namespaces.platform) kubeflow=$(value .namespaces.kubeflow) mlflow=$(value .namespaces.mlflow)
   for namespace in "$platform" "$kubeflow" "$mlflow"; do
     kubectl create namespace "$namespace" --dry-run=client -o yaml | kubectl apply -f -
@@ -176,29 +176,65 @@ create_credentials() {
   # Traefik (in kube-system) forwards presigned downloads to SeaweedFS.
   kubectl label namespace "$platform" "$mlflow" "$(value .namespaces.kubeSystem)" mlp-object-store=allowed --overwrite
 
+  for database in $(value '.postgres.databases[]'); do
+    passwords+=(--from-literal="${database}DatabasePassword=$(openssl rand -hex 24)")
+  done
   kubectl -n "$platform" get secret mlp-credentials >/dev/null 2>&1 || kubectl -n "$platform" create secret generic mlp-credentials \
+    "${passwords[@]}" \
     --from-literal=postgresPassword="$(openssl rand -hex 24)" \
     --from-literal=s3AccessKey="$(openssl rand -hex 12)" \
     --from-literal=s3SecretKey="$(openssl rand -hex 24)" \
-    --from-literal=jwtSecret="$(openssl rand -hex 32)"
+    --from-literal=jwtSecret="$(openssl rand -hex 32)" \
+    --from-literal=internalToken="$(openssl rand -hex 32)"
   credential() { kubectl -n "$platform" get secret mlp-credentials -o "jsonpath={.data.$1}" | base64 -d; }
-  # Added to credentials from before Harnesses: the Endpoint Proxy's token for the API.
-  [[ -n $(credential internalToken) ]] || kubectl -n "$platform" patch secret mlp-credentials     -p "{\"stringData\":{\"internalToken\":\"$(openssl rand -hex 32)\"}}"
 
   kubectl -n "$kubeflow" create secret generic mlpipeline-minio-artifact --dry-run=client -o yaml \
     --from-literal=accesskey="$(credential s3AccessKey)" --from-literal=secretkey="$(credential s3SecretKey)" \
     | kubectl apply -f -
+  # The environment of the MLflow server and `mlflow gc`.
   kubectl -n "$mlflow" create secret generic mlflow-credentials --dry-run=client -o yaml \
-    --from-literal=username="$(value .postgres.user)" --from-literal=password="$(credential postgresPassword)" \
+    --from-literal=MLFLOW_BACKEND_STORE_URI="postgresql://mlflow:$(credential mlflowDatabasePassword)@postgres.$platform.svc.cluster.local:$(value .ports.postgres)/mlflow" \
+    --from-literal=MLFLOW_S3_ENDPOINT_URL="http://seaweedfs.$kubeflow.svc.cluster.local:$(value .ports.seaweedfs)" \
     --from-literal=AWS_ACCESS_KEY_ID="$(credential s3AccessKey)" --from-literal=AWS_SECRET_ACCESS_KEY="$(credential s3SecretKey)" \
     | kubectl apply -f -
 }
 
-install_cert_manager() {
-  log "Installing cert-manager"
-  helm upgrade --install cert-manager cert-manager --repo https://charts.jetstack.io \
-    --version "$(value .versions.certManager)" --namespace "$(value .namespaces.certManager)" --create-namespace \
-    --set crds.enabled=true --set crds.keep=false --wait
+# A new certificate on every run, signed by a CA that stays, so clients import ca.crt only once.
+create_certificate() {
+  [[ $(value .certificate) == secret ]] || return 0
+  log "Creating the HTTPS certificate"
+  local platform address alt_names=()
+  platform=$(value .namespaces.platform)
+  # 1. The CA, unless it exists or the user brought a certificate.
+  if ! kubectl -n "$platform" get secret mlp-ca >/dev/null 2>&1; then
+    if kubectl -n "$platform" get secret mlp-tls >/dev/null 2>&1; then
+      echo "Keeping your own certificate, as Secret mlp-tls exists without our CA"
+      return
+    fi
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 -subj /CN=mlp-ca \
+      -addext keyUsage=critical,keyCertSign,cRLSign -keyout "$WORK/new-ca.key" -out "$WORK/new-ca.crt"
+    kubectl -n "$platform" create secret tls mlp-ca --cert="$WORK/new-ca.crt" --key="$WORK/new-ca.key"
+  fi
+  kubectl -n "$platform" get secret mlp-ca -o 'jsonpath={.data.tls\.crt}' | base64 -d > "$ROOT/ca.crt"
+  kubectl -n "$platform" get secret mlp-ca -o 'jsonpath={.data.tls\.key}' | base64 -d > "$WORK/ca.key"
+
+  # 2. Every name and IP the certificate covers.
+  for address in $(value '.domain, .extraAddresses[]') localhost 127.0.0.1; do
+    if [[ $address =~ ^[0-9.]+$|: ]]; then alt_names+=("IP:$address"); else alt_names+=("DNS:$address"); fi
+  done
+  cat > "$WORK/tls.ext" <<EOF
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+authorityKeyIdentifier = keyid
+subjectAltName = $(IFS=,; echo "${alt_names[*]}")
+EOF
+  # 3. The certificate; 825 days is the longest Apple devices accept.
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=mlp -keyout "$WORK/tls.key" \
+    | openssl x509 -req -CA "$ROOT/ca.crt" -CAkey "$WORK/ca.key" -CAcreateserial -CAserial "$WORK/ca.srl" \
+      -days 825 -extfile "$WORK/tls.ext" -out "$WORK/tls.crt"
+  kubectl -n "$platform" create secret tls mlp-tls --cert="$WORK/tls.crt" --key="$WORK/tls.key" --dry-run=client -o yaml \
+    | kubectl apply -f -
 }
 
 # Offers each GPU as $1 slices by time-slicing; the plugin refuses 1, which is simply no time-slicing. The annotation
@@ -313,8 +349,8 @@ set_shared_password() {
   local platform accounts password confirmation min_length
   platform=$(value .namespaces.platform)
   # A separate assignment, so a failing kubectl stops the install instead of resetting the password.
-  accounts=$(kubectl -n "$platform" exec statefulset/postgres -- psql -U "$(value .postgres.user)" \
-    -d "$(value .postgres.database)" -tAc 'SELECT count(*) FROM account')
+  accounts=$(kubectl -n "$platform" exec statefulset/postgres -- psql -U postgres -d platform \
+    -tAc 'SELECT count(*) FROM account')
   [[ $accounts == 1 ]] && return
   log "Setting the shared password"
   # The API checks the length, so it also reports it.
@@ -335,7 +371,9 @@ install_kubeflow_pipelines() {
   log "Installing Kubeflow Pipelines"
   local kubeflow
   kubeflow=$(value .namespaces.kubeflow)
-  kubectl apply -k "$(kfp_manifests cluster-scoped-resources)"
+  # Without the cache deployer, which deploy/kfp removes too.
+  kubectl kustomize "$(kfp_manifests cluster-scoped-resources)" \
+    | yq 'select(.metadata.name != "kubeflow-pipelines-cache-deployer-*")' | kubectl apply -f -
   kubectl wait --for condition=established --timeout=60s crd/applications.app.k8s.io
   mkdir -p "$WORK/kfp"
   write_kfp_api_server_config "$WORK/kfp/config.json"
@@ -392,26 +430,18 @@ write_kfp_api_server_config() {
 
 install_mlflow() {
   log "Installing MLflow"
-  value .mlflow > "$WORK/mlflow.yaml"
-  helm upgrade --install mlflow mlflow --repo https://community-charts.github.io/helm-charts \
-    --version "$(value .versions.mlflowChart)" --namespace "$(value .namespaces.mlflow)" -f "$WORK/mlflow.yaml" \
-    --set backendStore.postgres.host="postgres.$(value .namespaces.platform).svc.cluster.local" \
-    --set backendStore.postgres.port="$(value .ports.postgres)" \
-    --set extraEnvVars.MLFLOW_S3_ENDPOINT_URL="http://seaweedfs.$(value .namespaces.kubeflow).svc.cluster.local:$(value .ports.seaweedfs)" \
-    --wait --timeout 10m
+  # MLflow refuses what its UI sends from any other address.
+  yq '([.domain] + .extraAddresses | map("https://" + .) | join(",")) as $origins
+    | .mlflow | .server.value_options.cors_allowed_origins = $origins' "$VALUES" > "$WORK/mlflow.yaml"
+  helm upgrade --install mlflow oci://ghcr.io/mlflow/charts/mlflow --version "$(value .versions.mlflow)" \
+    --namespace "$(value .namespaces.mlflow)" -f "$WORK/mlflow.yaml" \
+    --set server.value_options.port="$(value .ports.mlflow)" --wait --timeout 10m
 }
 
 # The rows `quantize` calibrates on by default, registered once the platform bucket exists.
 register_calibration_dataset() {
   log "Registering the default calibration Dataset"
   kubectl -n "$(value .namespaces.platform)" exec deploy/api -- register-calibration-dataset
-}
-
-write_ca_certificate() {
-  local cert_manager
-  cert_manager=$(value .namespaces.certManager)
-  kubectl -n "$cert_manager" wait --for=condition=Ready certificate/mlp-ca --timeout=2m
-  kubectl -n "$cert_manager" get secret mlp-ca -o 'jsonpath={.data.ca\.crt}' | base64 -d > "$ROOT/ca.crt"
 }
 
 # Outdated: nothing runs it, none of its tags is current, and a current image shares its repository.
@@ -461,7 +491,7 @@ print_urls() {
   echo "API:       https://$domain/health"
   echo "KFP UI:    https://$domain/pipeline/"
   echo "MLflow UI: https://$domain/mlflow/"
-  echo "CA:        $ROOT/ca.crt (import it into your OS trust store once)"
+  [[ ! -f $ROOT/ca.crt ]] || echo "CA:        $ROOT/ca.crt (import it into your OS trust store once)"
 }
 
 install_yq
@@ -479,7 +509,7 @@ apply_device_plugin "$GPU_SLICES"
 wait_for_gpu_slices
 build_images
 create_credentials
-install_cert_manager
+create_certificate
 install_kueue
 install_platform_chart
 stop_running_work
@@ -487,7 +517,6 @@ set_shared_password
 install_kubeflow_pipelines
 install_mlflow
 register_calibration_dataset
-write_ca_certificate
 remove_outdated_images
 prune_build_cache
 print_urls

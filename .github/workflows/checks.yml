@@ -54,3 +54,4 @@ jobs:
           recursive: true
       - uses: azure/setup-helm@v4
       - run: helm lint deploy/chart -f deploy/values.yaml -f deploy/values-dev.yaml --set images.tag=ci
+      - run: helm lint deploy/chart -f deploy/values.yaml -f deploy/values-prod.yaml --set images.tag=ci --set domain=ci

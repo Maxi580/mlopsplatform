@@ -56,13 +56,13 @@ spec:
                 secretKeyRef:
                   name: mlp-credentials
                   key: internalToken
-            - name: POSTGRES_PASSWORD
+            - name: DATABASE_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: mlp-credentials
-                  key: postgresPassword
+                  key: platformDatabasePassword
             - name: DATABASE_URL
-              value: postgresql+psycopg://{{ .Values.postgres.user }}:$(POSTGRES_PASSWORD)@postgres:{{ .Values.ports.postgres }}/{{ .Values.postgres.database }}
+              value: postgresql+psycopg://platform:$(DATABASE_PASSWORD)@postgres:{{ .Values.ports.postgres }}/platform
             - name: AWS_ACCESS_KEY_ID
               valueFrom:
                 secretKeyRef:
@@ -81,7 +81,7 @@ spec:
               value: http://mlflow.{{ .Values.namespaces.mlflow }}.svc.cluster.local:{{ .Values.ports.mlflow }}
             # MLflow keeps Model Version files here; the API reads their sizes and deletes them.
             - name: MLFLOW_BUCKET
-              value: {{ .Values.mlflow.artifactRoot.s3.bucket }}
+              value: mlflow
             - name: KUBEFLOW_URL
               value: http://ml-pipeline.{{ .Values.namespaces.kubeflow }}.svc.cluster.local:{{ .Values.ports.kfpApi }}
             - name: KUBEFLOW_NAMESPACE
