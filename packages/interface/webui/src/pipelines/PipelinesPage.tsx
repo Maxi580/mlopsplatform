@@ -9,12 +9,10 @@ import {
   PIPELINE_LIST_REFRESH_MS,
   RESUMABLE_STATUSES,
   SECRET_SLOTS,
-  TRAINING_STAGES,
 } from "../config";
-import GpuShareField from "../fields/GpuShareField";
 import SecretInput from "../fields/SecretInput";
 import FailureRow from "./FailureRow";
-import { gpuSharesSummary, type Pipeline, type SweepOutput } from "./pipeline";
+import type { Pipeline, SweepOutput } from "./pipeline";
 import StatusBadge from "./StatusBadge";
 
 export default function PipelinesPage() {
@@ -148,7 +146,6 @@ function PipelineRow({
   const [resuming, setResuming] = useState(false);
   const resumable = RESUMABLE_STATUSES.includes(pipeline.status);
   const created = new Date(pipeline.created_at);
-  const sharesHeld = gpuSharesSummary(pipeline.gpu_shares);
 
   return (
     <>
@@ -159,6 +156,7 @@ function PipelineRow({
         </td>
         <td>
           <StatusBadge status={pipeline.status} />
+          {pipeline.position && <div className="muted">Place in line: {pipeline.position}</div>}
         </td>
         <td>
           {pipeline.stages.map((stage) => (
@@ -166,7 +164,6 @@ function PipelineRow({
               {stage}
             </span>
           ))}
-          {sharesHeld && <div className="muted">{sharesHeld}</div>}
           {pipeline.sweep && <div className="muted">{bestParameters(pipeline.sweep)}</div>}
         </td>
         <td>{pipeline.owner}</td>
@@ -263,14 +260,9 @@ function PipelineRow({
   );
 }
 
-// The API takes these beside the Secrets; a share left out keeps the stored one.
-type ResumeBody = {
-  secrets: Record<string, string>;
-  gpu_share?: number;
-  serving_shares?: Record<string, number>;
-};
+type ResumeBody = { secrets: Record<string, string> };
 
-/** New GPU Shares for the Stages that hold one, and the Secrets, which are never kept. */
+/** The Secrets, which are never kept. */
 function ResumeForm({
   pipeline,
   onResume,
@@ -280,60 +272,22 @@ function ResumeForm({
   onResume: (body: ResumeBody) => void;
   onClose: () => void;
 }) {
-  const [shares, setShares] = useState<Record<string, string>>({});
   const [secrets, setSecrets] = useState<Record<string, string>>({});
-  const stored = pipeline.gpu_shares;
-  const training = TRAINING_STAGES.find((stage) => stage in stored);
-  const serving = ["distill", "evaluate"].filter((stage) => stage in stored);
   // A Teacher's API key only where `distill` may ask one.
   const slots = Object.entries(SECRET_SLOTS).filter(
     ([slot]) => slot !== "teacher_api_key" || pipeline.stages.includes("distill"),
   );
-  const entered = (stage: string) => shares[stage]?.trim();
-
-  function body(): ResumeBody {
-    const newServing = serving.filter(entered);
-    return {
-      secrets: Object.fromEntries(Object.entries(secrets).filter(([, value]) => value)),
-      ...(training && entered("training") && { gpu_share: Number(entered("training")) }),
-      ...(newServing.length > 0 && {
-        serving_shares: Object.fromEntries(
-          newServing.map((stage) => [stage, Number(entered(stage))]),
-        ),
-      }),
-    };
-  }
 
   return (
     <form
       className="serve-form"
       onSubmit={(event) => {
         event.preventDefault();
-        onResume(body());
+        const entered = Object.entries(secrets).filter(([, value]) => value);
+        onResume({ secrets: Object.fromEntries(entered) });
       }}
     >
       <div className="field-grid">
-        {training && (
-          <GpuShareField
-            id={`${pipeline.id}-gpu-share`}
-            label="GPU Share"
-            name="gpu_share"
-            stored={stored[training]}
-            value={shares.training ?? ""}
-            onChange={(value) => setShares({ ...shares, training: value })}
-          />
-        )}
-        {serving.map((stage) => (
-          <GpuShareField
-            key={stage}
-            id={`${pipeline.id}-${stage}-gpu-share`}
-            label={`GPU Share of ${stage}`}
-            name="gpu_memory_utilization"
-            stored={stored[stage]}
-            value={shares[stage] ?? ""}
-            onChange={(value) => setShares({ ...shares, [stage]: value })}
-          />
-        ))}
         {slots.map(([slot, label]) => (
           <SecretInput
             key={slot}

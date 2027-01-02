@@ -31,7 +31,11 @@ endpoint = Table(
     Column("spec", JSON, nullable=False),
     # Every Reference it serves from, pinned: its model, and an Adapter's base.
     Column("uses", JSON, nullable=False),
+    # Its Kubernetes objects; a pause deletes the Deployment, and its turn creates it again.
+    Column("manifests", JSON, nullable=False),
     Column("status", String, nullable=False),
+    # When its vLLM last started.
+    Column("started_at", DateTime(timezone=True)),
     # Why it crashed, until a restart.
     Column("failure", String),
     Column("created_at", DateTime(timezone=True), nullable=False),

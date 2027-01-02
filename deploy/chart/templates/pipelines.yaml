@@ -14,8 +14,7 @@ rules:
   - apiGroups: [""]
     resources: [secrets]
     verbs: [create, delete, list]
-  # Pending step pods show as "waiting for GPU". The GPU Shares a machine has reserved add up from
-  # pods here and in the platform namespace, the only ones with a GPU queue.
+  # The GPU Queue waits until a Pipeline's pods are gone.
   - apiGroups: [""]
     resources: [pods]
     verbs: [list]

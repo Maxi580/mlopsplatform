@@ -1,5 +1,4 @@
 import os
-from collections import Counter
 from functools import cached_property
 
 import httpx2 as httpx
@@ -64,41 +63,38 @@ class Cluster:
             readings[pod.spec.node_name] = response.json()
         return readings
 
-    def machine_gpu_slices(self) -> dict[str, int]:
-        """Machine -> the `nvidia.com/gpu` its pods hold, in the namespaces that run GPU work."""
-        slices = Counter()
+    def gpu_pods(self) -> list[str]:
+        """The pods that hold or wait for the GPU, in the namespaces that run GPU work."""
+        names = []
         for namespace in (self.kubeflow_namespace, self.platform_namespace):
-            # A scheduled pod holds its slices from before it runs, while it downloads its model.
             pods = self.kubernetes.list_namespaced_pod(
                 namespace, field_selector="status.phase!=Succeeded,status.phase!=Failed"
             )
-            for pod in pods.items:
-                if pod.spec.node_name:
-                    slices[pod.spec.node_name] += sum(
-                        int((container.resources.limits or {}).get(config.GPU_RESOURCE, 0))
-                        for container in pod.spec.containers
-                    )
-        return dict(slices)
+            names += [
+                pod.metadata.name
+                for pod in pods.items
+                if any(
+                    config.GPU_RESOURCE in (container.resources.limits or {})
+                    for container in pod.spec.containers
+                )
+            ]
+        return names
 
 
-def is_held_back_for_gpu(pod) -> bool:
-    # Kueue holds a GPU pod back until its GPU Share fits; the scheduler may still find none.
+def is_waiting_for_gpu(pod) -> bool:
     return any(
-        condition.reason == "SchedulingGated"
-        or (
-            condition.reason == "Unschedulable" and config.GPU_RESOURCE in (condition.message or "")
-        )
+        condition.reason == "Unschedulable" and config.GPU_RESOURCE in (condition.message or "")
         for condition in pod.status.conditions or []
     )
 
 
-def failure_reason(log: str, retry: str) -> str:
-    """The plain message for a GPU memory error, saying to `retry`, else the log's last lines."""
+def failure_reason(log: str, advice: dict[str, str]) -> str:
+    """The plain message for a GPU memory error, with the advice, else the log's last lines."""
     lines = log.strip().splitlines()
     searched = "\n".join(lines[-config.FAILURE_SEARCHED_LINES :])
     for error, message in config.GPU_MEMORY_FAILURES:
         if error.search(searched):
-            return message.format(retry=retry)
+            return message.format(**advice)
     if not lines:
         return config.NO_LOG_FAILURE
     # A progress bar can make one line huge, and this is sent with every listing.

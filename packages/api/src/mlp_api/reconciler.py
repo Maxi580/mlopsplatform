@@ -1,7 +1,9 @@
 import logging
 import threading
+from datetime import UTC, datetime
 
 from mlp_api.finetuning.pipelines.reconciler import reconcile_pipelines
+from mlp_api.gpu_turns import move_gpu_queue
 from mlp_api.serving.reconciler import reconcile_serving
 from mlp_core import config
 
@@ -18,6 +20,10 @@ def reconcile_forever(state, stop: threading.Event) -> None:
 
 
 def reconcile_once(state) -> None:
-    """One round: Pipelines, Endpoints and the Runner follow their state."""
+    """One round: Pipelines, the GPU Queue, Endpoints and the Runner follow their state."""
     reconcile_pipelines(state)
+    try:
+        move_gpu_queue(state, datetime.now(UTC))
+    except Exception:
+        logger.exception("Moving the GPU Queue failed")
     reconcile_serving(state)

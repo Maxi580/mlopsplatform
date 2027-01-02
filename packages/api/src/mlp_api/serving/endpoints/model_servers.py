@@ -1,8 +1,10 @@
+from collections.abc import Callable
+
 import httpx2 as httpx
 from kubernetes import client
 from kubernetes.client.exceptions import ApiException
 
-from mlp_api.gpu.cluster import Cluster, is_held_back_for_gpu
+from mlp_api.gpu.cluster import Cluster, is_waiting_for_gpu
 from mlp_api.serving.endpoints.environment import EndpointEnvironment, endpoint_service_url
 from mlp_core import config
 
@@ -14,44 +16,61 @@ class ModelServers(Cluster):
         super().__init__()
         self.environment = EndpointEnvironment.from_environment()
 
+    @property
+    def deployments(self) -> client.AppsV1Api:
+        return client.AppsV1Api(self.kubernetes_client)
+
     def create_endpoint(self, manifests: dict[str, dict]) -> None:
+        """Creates the Endpoint's Service and route, unless they exist; they stay while it is
+        paused."""
         namespace = self.environment.namespace
-        client.AppsV1Api(self.kubernetes_client).create_namespaced_deployment(
-            namespace, manifests["deployment"]
+        create_if_missing(
+            lambda: self.kubernetes.create_namespaced_service(namespace, manifests["service"])
         )
-        self.kubernetes.create_namespaced_service(namespace, manifests["service"])
         # The Judge has none.
         if "route" in manifests:
-            client.CustomObjectsApi(self.kubernetes_client).create_namespaced_custom_object(
-                **config.INGRESS_ROUTE_RESOURCE, namespace=namespace, body=manifests["route"]
+            custom_objects = client.CustomObjectsApi(self.kubernetes_client)
+            create_if_missing(
+                lambda: custom_objects.create_namespaced_custom_object(
+                    **config.INGRESS_ROUTE_RESOURCE, namespace=namespace, body=manifests["route"]
+                )
             )
+
+    def start_model_server(self, deployment: dict) -> None:
+        """Creates the Deployment, unless it exists."""
+        create_if_missing(
+            lambda: self.deployments.create_namespaced_deployment(
+                self.environment.namespace, deployment
+            )
+        )
+
+    def stop_model_server(self, name: str) -> None:
+        """Deletes the Endpoint's Deployment, if it has one; its pod goes a moment later."""
+        object_name = config.ENDPOINT_OBJECT_NAME.format(name=name)
+        delete_if_exists(
+            lambda: self.deployments.delete_namespaced_deployment(
+                object_name, self.environment.namespace
+            )
+        )
 
     def delete_endpoint(self, name: str) -> None:
         """Deletes whichever of the Endpoint's Deployment, Service and route exist."""
         namespace = self.environment.namespace
         object_name = config.ENDPOINT_OBJECT_NAME.format(name=name)
         custom_objects = client.CustomObjectsApi(self.kubernetes_client)
-        deletes = (
-            lambda: client.AppsV1Api(self.kubernetes_client).delete_namespaced_deployment(
-                object_name, namespace
-            ),
-            lambda: self.kubernetes.delete_namespaced_service(object_name, namespace),
+        self.stop_model_server(name)
+        delete_if_exists(lambda: self.kubernetes.delete_namespaced_service(object_name, namespace))
+        delete_if_exists(
             lambda: custom_objects.delete_namespaced_custom_object(
                 **config.INGRESS_ROUTE_RESOURCE, namespace=namespace, name=object_name
-            ),
+            )
         )
-        for delete in deletes:
-            try:
-                delete()
-            except ApiException as error:
-                if error.status != 404:
-                    raise
 
     def endpoint_state(self, name: str) -> str | None:
         """Its status from its pods, or ENDPOINT_CRASHING, never stored; None if deleted."""
         namespace = self.environment.namespace
         try:
-            deployment = client.AppsV1Api(self.kubernetes_client).read_namespaced_deployment(
+            deployment = self.deployments.read_namespaced_deployment(
                 config.ENDPOINT_OBJECT_NAME.format(name=name), namespace
             )
         except ApiException as error:
@@ -69,7 +88,7 @@ class ModelServers(Cluster):
         # Not on the first restart, as a machine reboot restarts containers too.
         if any(is_crash_looping(pod) for pod in pods):
             return config.ENDPOINT_CRASHING
-        if any(is_held_back_for_gpu(pod) for pod in pods):
+        if any(is_waiting_for_gpu(pod) for pod in pods):
             return config.WAITING_FOR_GPU
         return "pending"
 
@@ -110,6 +129,22 @@ class ModelServers(Cluster):
         )
         response.raise_for_status()
         return response.json()
+
+
+def create_if_missing(create: Callable[[], object]) -> None:
+    try:
+        create()
+    except ApiException as error:
+        if error.status != 409:
+            raise
+
+
+def delete_if_exists(delete: Callable[[], object]) -> None:
+    try:
+        delete()
+    except ApiException as error:
+        if error.status != 404:
+            raise
 
 
 def is_ready(pod) -> bool:

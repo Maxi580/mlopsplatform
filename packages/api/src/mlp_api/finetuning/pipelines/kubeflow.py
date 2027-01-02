@@ -1,3 +1,4 @@
+import json
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -7,7 +8,7 @@ from kubernetes import client
 from kubernetes.client.exceptions import ApiException
 
 from mlp_api.finetuning.pipelines.compiler import StepEnvironment
-from mlp_api.gpu.cluster import Cluster, is_held_back_for_gpu
+from mlp_api.gpu.cluster import Cluster
 from mlp_core import config
 
 
@@ -23,7 +24,10 @@ class Kubeflow(Cluster):
     def __init__(self):
         super().__init__()
         self.steps = StepEnvironment.from_environment()
-        self.kubeflow = httpx.Client(base_url=f"{os.environ['KUBEFLOW_URL']}/apis/v2beta1")
+        self.kubeflow = httpx.Client(
+            base_url=f"{os.environ['KUBEFLOW_URL']}/apis/v2beta1",
+            timeout=config.KUBEFLOW_TIMEOUT.total_seconds(),
+        )
 
     def create_secret(self, name: str, values: dict[str, str]) -> None:
         secret = client.V1Secret(
@@ -52,6 +56,16 @@ class Kubeflow(Cluster):
         response.raise_for_status()
         return response.json()["run_id"]
 
+    def find_run_id(self, display_name: str) -> str | None:
+        """The ID of the run submitted under the name, or None."""
+        named = {"operation": "EQUALS", "key": "display_name", "string_value": display_name}
+        response = self.kubeflow.get(
+            "/runs", params={"filter": json.dumps({"predicates": [named]})}
+        )
+        response.raise_for_status()
+        runs = response.json().get("runs", [])
+        return runs[0]["run_id"] if runs else None
+
     def find_run(self, run_id: str) -> KubeflowRun | None:
         """The run, or None once someone deleted it in the KFP UI."""
         response = self.kubeflow.get(f"/runs/{run_id}")
@@ -75,14 +89,6 @@ class Kubeflow(Cluster):
         response = self.kubeflow.delete(f"/runs/{run_id}")
         if response.status_code != 404:
             response.raise_for_status()
-
-    def is_waiting_for_gpu(self, run_id: str) -> bool:
-        pods = self.kubernetes.list_namespaced_pod(
-            self.kubeflow_namespace,
-            label_selector=f"pipeline/runid={run_id}",
-            field_selector="status.phase=Pending",
-        )
-        return any(is_held_back_for_gpu(pod) for pod in pods.items)
 
     def failed_step_log(self, run_id: str) -> str:
         """The log of the run's first failed step; empty once its pod or log is gone."""

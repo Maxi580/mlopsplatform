@@ -19,7 +19,7 @@ import { formatBytes } from "../formatBytes";
 import type { Dataset, RegisteredModel } from "../storage/storage";
 import { usePreview } from "../usePreview";
 import FormSectionView, { SectionSwitch, SectionTitle } from "./FormSectionView";
-import { type Benchmark, type GpuShares, gpuSharesSummary } from "./pipeline";
+import type { Benchmark } from "./pipeline";
 import {
   type FieldError,
   type FormSection,
@@ -36,7 +36,10 @@ type RequestPreview = {
   downloads: Download[];
   download_bytes: number;
   cached_bytes: number;
-  gpu_shares?: GpuShares;
+  // Its turn on the GPU, null if no step needs one.
+  gpu?: { pauses: string[]; position: number } | null;
+  // Set if its training likely runs out of GPU memory.
+  warning?: string | null;
 };
 
 const NO_ERRORS: PlacedErrors = { byName: {}, unplaced: [] };
@@ -91,7 +94,6 @@ function PipelineBuilder({
     request,
     secrets: filledSecrets,
   });
-  const sharesHeld = gpuSharesSummary(preview?.gpu_shares);
 
   useEffect(() => {
     try {
@@ -208,9 +210,14 @@ function PipelineBuilder({
                 <HardDrive size={16} /> {downloadSummary(preview)}
               </p>
             )}
-            {sharesHeld && (
+            {preview?.gpu && (
               <p className="muted">
-                <Cpu size={16} /> <span>{sharesHeld}</span>
+                <Cpu size={16} /> <span>{gpuTurnSummary(preview.gpu)}</span>
+              </p>
+            )}
+            {preview?.warning && (
+              <p className="banner danger">
+                <CircleAlert size={16} /> <span>{preview.warning}</span>
               </p>
             )}
             {errorCount > 0 && (
@@ -264,6 +271,11 @@ function PipelineBuilder({
 function downloadSummary(preview: RequestPreview): string {
   const toDownload = formatBytes(preview.download_bytes);
   return `${toDownload} to download, ${formatBytes(preview.cached_bytes)} already cached`;
+}
+
+function gpuTurnSummary({ pauses, position }: { pauses: string[]; position: number }): string {
+  const place = `Place in line for the GPU: ${position}`;
+  return pauses.length ? `${place}. Pauses ${pauses.join(", ")} while it runs` : place;
 }
 
 function hasField(section: FormSection, name: string): boolean {

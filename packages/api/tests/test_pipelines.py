@@ -1,11 +1,12 @@
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from mlp_api.finetuning.pipelines.kubeflow import KubeflowRun
 from mlp_api.finetuning.pipelines.lifecycle import create_pipeline, fail_unsubmitted_pipelines
 from mlp_api.finetuning.pipelines.reconciler import reconcile_pipelines
+from mlp_api.gpu_turns import move_gpu_queue
 from mlp_api.storage.hugging_face import HubModel
 from mlp_core import api_paths, config
 
@@ -25,8 +26,7 @@ def test_schema_publishes_the_pipeline_request_and_its_basic_values(logged_in_ap
     schema = response.json()
     assert set(schema["properties"]) >= {"name", "finetune"}
     assert schema["$defs"]["Sweep"]["properties"]["trials"]["default"] == 10
-    assert schema["properties"]["gpu_share"]["title"] == "GPU Share"
-    assert schema["properties"]["gpu_share"]["default"] is None
+    assert "gpu_share" not in schema["properties"]
 
 
 def test_schema_publishes_when_each_field_applies(logged_in_api):
@@ -107,8 +107,15 @@ def submittable(logged_in_api, hugging_face):
 
 
 def submit(api, request=None, secrets=None):
+    """The answer, after the GPU Queue moved once: with the GPU free, the run has started."""
     submission = {"request": request or pipeline_request(), "secrets": secrets or {}}
-    return api.post(api_paths.PIPELINES, json=submission)
+    response = api.post(api_paths.PIPELINES, json=submission)
+    move_queue(api)
+    return response
+
+
+def move_queue(api) -> None:
+    move_gpu_queue(api.app.state, datetime.now(UTC))
 
 
 def pipelines(api) -> list[dict]:
@@ -214,11 +221,25 @@ def test_a_pipeline_kubeflow_refused_is_failed(logged_in_api, submittable, clust
 
     cluster.submit_run = refuse
 
+    submit(logged_in_api)
+
+    [found] = pipelines(logged_in_api)
+    assert found["status"] == "failed"
+    assert "ml-pipeline unreachable" in found["failure"]
+
+
+def test_a_pipeline_whose_secret_kubernetes_refused_is_failed(logged_in_api, submittable, cluster):
+    def refuse(name, values):
+        raise ConnectionError("the Kubernetes API is down")
+
+    cluster.create_secret = refuse
+
     response = submit(logged_in_api)
 
     assert response.status_code == 502
-    assert "ml-pipeline unreachable" in response.json()["detail"]
+    assert "the Kubernetes API is down" in response.json()["detail"]
     assert pipelines(logged_in_api)[0]["status"] == "failed"
+    assert cluster.runs == {}
 
 
 def pipeline(api, pipeline_id):
@@ -290,22 +311,14 @@ def test_a_running_pipeline_keeps_its_secret(logged_in_api, submittable, cluster
     assert len(cluster.secrets) == 1
 
 
-def test_a_pipeline_whose_pod_waits_for_a_gpu_shows_it(logged_in_api, submittable, cluster):
-    submit(logged_in_api)
-    finish_run(cluster, "RUNNING")
-    cluster.waiting_for_gpu = set(cluster.runs)
-
-    reconcile(logged_in_api)
-
-    assert pipelines(logged_in_api)[0]["status"] == "waiting for GPU"
-
-
 def test_a_pipeline_whose_run_cannot_be_read_does_not_hold_up_the_others(
     logged_in_api, submittable, cluster
 ):
-    for _ in range(2):
-        submit(logged_in_api)
-    unreadable, readable = list(cluster.runs)
+    submit(logged_in_api)
+    unreadable, readable = "run-1", "run-2"
+    request = pipeline(logged_in_api, 1).json()["request"]
+    state = logged_in_api.app.state
+    create_pipeline(state.engine, "other", request, kubeflow_run_id=readable)
     cluster.runs[readable] = KubeflowRun("SUCCEEDED", None)
     find_run = cluster.find_run
 
@@ -339,7 +352,7 @@ def test_a_failed_pipeline_shows_the_last_lines_of_its_failed_step(
     assert found["failure"] == "\n".join(lines[-config.FAILURE_SHOWN_LINES :])
 
 
-def test_a_pipeline_too_small_for_its_model_is_told_to_resume_with_a_larger_share(
+def test_a_pipeline_out_of_gpu_memory_is_told_to_train_something_smaller(
     logged_in_api, submittable, cluster
 ):
     submit(logged_in_api)
@@ -350,7 +363,8 @@ def test_a_pipeline_too_small_for_its_model_is_told_to_resume_with_a_larger_shar
     reconcile(logged_in_api)
 
     assert pipelines(logged_in_api)[0]["failure"] == (
-        "This GPU Share is too small for the model. Resume with a larger one."
+        "Too little GPU memory for the model. Submit it again with a smaller or quantized model, "
+        "`qlora` or a smaller batch."
     )
 
 
@@ -440,11 +454,11 @@ def test_a_run_deleted_in_the_kfp_ui_fails_the_pipeline(logged_in_api, submittab
     assert cluster.secrets == {}
 
 
-def test_secrets_older_than_48_hours_or_of_no_running_pipeline_are_swept(
+def test_secrets_older_than_30_days_or_of_no_running_pipeline_are_swept(
     logged_in_api, submittable, cluster
 ):
     old, fresh = (submit(logged_in_api).json()["id"] for _ in range(2))
-    cluster.secret_created[f"pipeline-{old}"] -= timedelta(hours=49)
+    cluster.secret_created[f"pipeline-{old}"] -= timedelta(days=31)
     cluster.create_secret("pipeline-999", {})
 
     reconcile(logged_in_api)
@@ -648,7 +662,7 @@ def test_finetune_trains_after_fetch_on_the_gpu_image_on_one_gpu(
     assert container["image"] == "mlp-gpu:test"
     assert container["command"] == ["mlp-stage", "finetune"]
     assert container["resources"]["accelerator"]["resourceType"] == "nvidia.com/gpu"
-    assert container["resources"]["accelerator"]["resourceCount"] == "10"
+    assert container["resources"]["accelerator"]["resourceCount"] == "20"
     parameters = finetune["inputs"]["parameters"]
     inputs = {name: p["runtimeValue"]["constant"] for name, p in parameters.items()}
     assert inputs["pipeline_id"] == str(pipeline_id)
@@ -765,7 +779,9 @@ def test_schema_publishes_the_serving_options_and_speculative_decoding(logged_in
     defs = logged_in_api.get(api_paths.SCHEMA).json()["$defs"]
 
     serving = defs["ServingOptions"]["properties"]
-    assert serving["gpu_memory_utilization"]["default"] is None
+    # A Stage has the whole GPU; only an Endpoint shares it.
+    assert "gpu_memory_utilization" not in serving
+    assert defs["EndpointOptions"]["properties"]["gpu_memory_utilization"]["default"] is None
     assert "description" in serving["max_model_len"]
     assert "quantization" not in serving
     speculative = defs["Speculative"]["properties"]
@@ -773,36 +789,24 @@ def test_schema_publishes_the_serving_options_and_speculative_decoding(logged_in
     assert speculative["num_speculative_tokens"]["exclusiveMinimum"] == 0
 
 
-def test_only_gpu_steps_wait_in_the_gpu_queue(logged_in_api, submittable, cluster):
+def test_only_steps_on_the_gpu_ask_for_it_and_for_all_of_it(logged_in_api, submittable, cluster):
     request = {**pipeline_request(), "evaluate": {"benchmarks": ["lm_eval:gsm8k"]}}
     response = submit(logged_in_api, request)
 
     assert response.status_code == 202, response.text
-
-    _, platform = submitted_pipeline(cluster)
-    executors = platform["deploymentSpec"]["executors"]
-    queued = {
-        name
-        for name, executor in executors.items()
-        if executor.get("podMetadata", {}).get("labels", {}).get("kueue.x-k8s.io/queue-name")
-    }
-    assert queued == {"exec-finetune", "exec-evaluate"}
-
-
-def test_a_phase_requests_the_pipelines_gpu_share_and_is_told_it(
-    logged_in_api, submittable, cluster
-):
-    submit(logged_in_api, {**pipeline_request(), "gpu_share": 0.33})
-
     pipeline, _ = submitted_pipeline(cluster)
-    container = pipeline["deploymentSpec"]["executors"]["exec-finetune"]["container"]
-    assert container["resources"]["accelerator"]["resourceCount"] == "7"
-    assert {"name": "GPU_SHARE", "value": "0.33"} in container["env"]
+    asked, shares = {}, {}
+    for name, executor in pipeline["deploymentSpec"]["executors"].items():
+        container = executor["container"]
+        if "accelerator" in container.get("resources", {}):
+            asked[name] = container["resources"]["accelerator"]["resourceCount"]
+            [shares[name]] = [v["value"] for v in container["env"] if v["name"] == "GPU_SHARE"]
+    assert asked == {"exec-finetune": "20", "exec-evaluate": "20"}
+    # PyTorch and vLLM leave a small reserve.
+    assert shares == {"exec-finetune": "0.85", "exec-evaluate": "0.85"}
 
 
-def test_a_phase_takes_a_whole_gpu_and_no_share_while_sharing_is_off(
-    logged_in_api, submittable, cluster
-):
+def test_a_phase_takes_a_whole_gpu_while_sharing_is_off(logged_in_api, submittable, cluster):
     app = logged_in_api.app
     app.state.settings = app.state.settings.model_copy(update={"gpu_sharing": False})
 
@@ -811,17 +815,10 @@ def test_a_phase_takes_a_whole_gpu_and_no_share_while_sharing_is_off(
     pipeline, _ = submitted_pipeline(cluster)
     container = pipeline["deploymentSpec"]["executors"]["exec-finetune"]["container"]
     assert container["resources"]["accelerator"]["resourceCount"] == "1"
-    assert "GPU_SHARE" not in [variable["name"] for variable in container["env"]]
 
 
-def test_a_gpu_share_above_the_recommended_maximum_is_accepted(logged_in_api, submittable):
-    response = validate(logged_in_api, {**pipeline_request(), "gpu_share": 0.95})
-
-    assert response.status_code == 200, response.text
-
-
-def test_a_gpu_share_above_1_is_refused(logged_in_api, submittable):
-    response = validate(logged_in_api, {**pipeline_request(), "gpu_share": 1.1})
+def test_a_pipeline_request_takes_no_gpu_share(logged_in_api, submittable):
+    response = validate(logged_in_api, {**pipeline_request(), "gpu_share": 0.5})
 
     assert response.status_code == 422
     assert response.json()["detail"][0]["loc"] == ["gpu_share"]

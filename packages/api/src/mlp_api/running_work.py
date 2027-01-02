@@ -5,6 +5,7 @@ from mlp_api.finetuning.pipelines.lifecycle import cancel_pipeline, pipeline, un
 from mlp_api.serving.endpoints.lifecycle import stop_endpoint
 from mlp_api.serving.endpoints.model_servers import ModelServers
 from mlp_api.storage.database import open_database
+from mlp_core import config
 from mlp_core.tables import endpoint, not_stopped
 
 
@@ -20,15 +21,16 @@ def print_running_work() -> None:
 
 
 def stop_running_work() -> None:
-    """`stop-running-work`: cancels every unfinished Pipeline and stops every Endpoint."""
+    """`stop-running-work`: stops every Endpoint and cancels every unfinished Pipeline."""
     engine, kubeflow, model_servers = open_database(), Kubeflow(), ModelServers()
     pipelines, endpoints = find_running_work(engine)
-    for row in pipelines:
-        # One still being submitted has no run yet; the restarted API marks it failed.
-        if row.kubeflow_run_id is not None:
-            cancel_pipeline(engine, kubeflow, row.id)
+    # Endpoints first, as paused ones would come back once no Pipeline is left.
     for row in endpoints:
         stop_endpoint(engine, model_servers, row.name)
+    for row in pipelines:
+        # One still being submitted has no run yet; the restarted API marks it failed.
+        if row.kubeflow_run_id is not None or row.status == config.WAITING_FOR_GPU:
+            cancel_pipeline(engine, kubeflow, row.id)
     engine.dispose()
 
 

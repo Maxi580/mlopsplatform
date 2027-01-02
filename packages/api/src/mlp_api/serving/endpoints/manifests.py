@@ -1,7 +1,7 @@
 from mlp_api.serving.endpoints.endpoint_model import EndpointModel
 from mlp_api.serving.endpoints.environment import EndpointEnvironment
 from mlp_core import api_paths, config
-from mlp_core.endpoint_spec import EndpointSpec, vllm_args
+from mlp_core.endpoint_spec import EndpointSpec, endpoint_gpu_share, vllm_args
 
 
 def endpoint_manifests(
@@ -19,8 +19,6 @@ def endpoint_manifests(
     object_name = config.ENDPOINT_OBJECT_NAME.format(name=name)
     labels = {config.ENDPOINT_LABEL: name}
     metadata = {"name": object_name, "namespace": environment.namespace, "labels": labels}
-    # Kueue starts the Deployment's pod once its GPU Share fits.
-    queued = {**metadata, "labels": {**labels, config.QUEUE_NAME_LABEL: environment.gpu_queue}}
     store_env = object_store_env(environment)
     models = {"name": "models", "mountPath": config.ENDPOINT_MODEL_DIRECTORY}
 
@@ -50,7 +48,7 @@ def endpoint_manifests(
         )
 
     # 2. vLLM, offline, on its GPU Share; it reports ready once the model is loaded.
-    args = vllm_args(spec, model.vllm, name, spec.speculative)
+    args = vllm_args(spec, model.vllm, name, endpoint_gpu_share(spec), spec.speculative)
     env = {"HF_HUB_OFFLINE": "1"}
     if traces_experiment_id is not None:
         args.append(f"--otlp-traces-endpoint={environment.mlflow_url}{config.REQUEST_TRACES_PATH}")
@@ -74,7 +72,7 @@ def endpoint_manifests(
     deployment = {
         "apiVersion": "apps/v1",
         "kind": "Deployment",
-        "metadata": queued,
+        "metadata": metadata,
         "spec": {
             "replicas": 1,
             # A new pod might wait for the GPU Share the old one holds.

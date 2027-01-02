@@ -476,8 +476,6 @@ function RestartForm({
       <div className="field-grid">
         <GpuShareField
           id={`${endpoint.name}-gpu-share`}
-          label="GPU Share"
-          name="gpu_memory_utilization"
           stored={endpoint.gpu_share}
           value={gpuShare}
           onChange={setGpuShare}

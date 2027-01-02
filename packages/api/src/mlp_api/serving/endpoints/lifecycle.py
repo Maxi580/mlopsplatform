@@ -8,6 +8,7 @@ from sqlalchemy import Engine, delete, insert, select, update
 from mlp_api.gpu.cluster import failure_reason
 from mlp_api.gpu.machines import find_gpu
 from mlp_api.gpu.model_memory import find_model_memory
+from mlp_api.gpu.queue import current_turn, endpoints_in
 from mlp_api.serving.documents.registry import delete_endpoint_documents
 from mlp_api.serving.endpoints.endpoint_model import EndpointModel, add_drafter, find_endpoint_model
 from mlp_api.serving.endpoints.history_retention import delete_endpoint_history
@@ -17,7 +18,7 @@ from mlp_api.serving.endpoints.model_servers import ModelServers
 from mlp_api.serving.endpoints.profile import EndpointProfile, find_parameter_count
 from mlp_api.serving.harnesses.endpoint_harnesses import refuse_unrunnable_harnesses
 from mlp_core import config
-from mlp_core.endpoint_spec import EndpointSpec, HarnessOptions, serving_share
+from mlp_core.endpoint_spec import EndpointSpec, HarnessOptions, endpoint_gpu_share
 from mlp_core.gpu_share import with_gpu_share
 from mlp_core.tables import endpoint, not_stopped
 
@@ -38,7 +39,8 @@ def start_endpoint(
     spec: EndpointSpec,
     profile: EndpointProfile | None = None,
 ) -> dict:
-    """The new Endpoint, pending until vLLM is ready; ValueError if its model can't be served."""
+    """The new Endpoint, pending until vLLM is ready, or paused until the GPU is free for it;
+    ValueError if its model can't be served."""
     with endpoints_lock:
         # 1. The name is free until the Endpoint with it is deleted.
         if find_endpoint(state.engine, name) is not None:
@@ -53,6 +55,7 @@ def start_endpoint(
 
         # 3. Its row first, so in-use checks and the reconciler know every Deployment.
         endpoint_uuid = uuid.uuid4().hex
+        manifests = kubernetes_objects(state, name, endpoint_uuid, spec, model)
         with state.engine.begin() as connection:
             connection.execute(
                 insert(endpoint).values(
@@ -60,26 +63,26 @@ def start_endpoint(
                     uuid=endpoint_uuid,
                     key=new_endpoint_key(),
                     owner=config.OWNER,
-                    spec=spec.model_dump(mode="json", exclude_defaults=True),
                     uses=model.references,
-                    status="pending",
                     created_at=datetime.now(UTC),
+                    **start_values(state, spec, model, manifests),
                     **(profile or EndpointProfile()).model_dump(),
                 )
             )
 
         # 4. Its Kubernetes objects.
-        return create_endpoint_objects(state, name, endpoint_uuid, spec, model)
+        return create_endpoint_objects(state, name, manifests)
 
 
 def restart_endpoint(state, name: str, gpu_share: float | None = None) -> dict:
-    """The stopped or failed Endpoint at its URL and key, on a new GPU Share if given; pending."""
+    """The stopped or failed Endpoint at its URL and key, on a new GPU Share if given; pending, or
+    paused until the GPU is free for it."""
     with endpoints_lock:
         # 1. Only one that doesn't run.
         found = find_endpoint(state.engine, name)
         if found is None:
             raise LookupError(f"No Endpoint {name}")
-        if found.status in (*config.ENDPOINT_STARTING_STATUSES, "running"):
+        if found.status not in ("stopped", "failed"):
             raise EndpointConflict(f"Endpoint {name} is {found.status}; stop it first")
 
         # 2. What vLLM loads from the pinned spec, on the new or stored GPU Share.
@@ -90,21 +93,18 @@ def restart_endpoint(state, name: str, gpu_share: float | None = None) -> dict:
         spec, model = pin_endpoint_model(state, stored)
         refuse_unrunnable_harnesses(state.engine, spec, lambda: tool_parser(spec, model))
 
-        # 3. Without a failed Endpoint's leftover Deployment, pending again.
+        # 3. Without a failed Endpoint's leftover objects.
+        manifests = kubernetes_objects(state, name, found.uuid, spec, model)
         state.model_servers.delete_endpoint(name)
         with state.engine.begin() as connection:
             connection.execute(
                 update(endpoint)
                 .where(endpoint.c.id == found.id)
-                .values(
-                    status="pending",
-                    failure=None,
-                    spec=spec.model_dump(mode="json", exclude_defaults=True),
-                )
+                .values(**start_values(state, spec, model, manifests))
             )
 
         # 4. Its Kubernetes objects under the same UUID.
-        return create_endpoint_objects(state, name, found.uuid, spec, model)
+        return create_endpoint_objects(state, name, manifests)
 
 
 def pin_endpoint_model(state, spec: EndpointSpec) -> tuple[EndpointSpec, EndpointModel]:
@@ -161,7 +161,7 @@ def with_calculated_gpu_share(state, spec: EndpointSpec) -> EndpointSpec:
 
 
 def refuse_impossible_gpu_share(state, spec: EndpointSpec) -> None:
-    problem = state.settings.gpu_share_problem(serving_share(spec))
+    problem = state.settings.gpu_share_problem(endpoint_gpu_share(spec))
     if problem:
         raise ValueError(problem)
 
@@ -175,42 +175,69 @@ def preview_endpoint(state, spec: EndpointSpec) -> EndpointSpec:
     return spec
 
 
-def create_endpoint_objects(
+def kubernetes_objects(
     state, name: str, endpoint_uuid: str, spec: EndpointSpec, model: EndpointModel
-) -> dict:
-    """The Endpoint once Kubernetes has its objects; after a failure none, and it is stopped."""
-    model_servers = state.model_servers
-    environment = model_servers.environment
+) -> dict[str, dict]:
     # Only the API calls its own Endpoints, so they have no route, and their answers aren't traced.
     platform = name in config.PLATFORM_ENDPOINT_NAMES
-    manifests = endpoint_manifests(
+    return endpoint_manifests(
         name,
         endpoint_uuid,
         spec,
         model,
-        state.settings.gpu_request(serving_share(spec)),
+        state.settings.gpu_request(endpoint_gpu_share(spec)),
         state.settings.object_store_size,
-        environment,
+        state.model_servers.environment,
         None if platform else traces_experiment_id(state, name),
         routed=not platform,
     )
-    # The Endpoint Proxy offers tools only where vLLM reads tool calls; the Router prefers the
-    # larger model.
-    parameters = find_parameter_count(
-        spec.model, state.hugging_face, state.model_registry, state.object_store
-    )
-    with state.engine.begin() as connection:
-        statement = update(endpoint).where(endpoint.c.name == name, not_stopped)
-        values = {"tool_parser": tool_parser(spec, model), "parameter_count": parameters}
-        connection.execute(statement.values(**values))
+
+
+def start_values(state, spec: EndpointSpec, model: EndpointModel, manifests: dict) -> dict:
+    """What its row holds from a start on; paused until its vLLM may start, often right away."""
+    return {
+        "spec": spec.model_dump(mode="json", exclude_defaults=True),
+        "manifests": manifests,
+        "status": "paused",
+        "failure": None,
+        # The Endpoint Proxy offers tools only where vLLM reads tool calls; the Router prefers the
+        # larger model.
+        "tool_parser": tool_parser(spec, model),
+        "parameter_count": find_parameter_count(
+            spec.model, state.hugging_face, state.model_registry, state.object_store
+        ),
+    }
+
+
+def create_endpoint_objects(state, name: str, manifests: dict[str, dict]) -> dict:
+    """The Endpoint at its URL, its vLLM started if the GPU is free for it; after a failure
+    Kubernetes has none of its objects and it is stopped."""
+    model_servers = state.model_servers
     try:
         model_servers.create_endpoint(manifests)
+        if current_turn(state.engine) is None and can_load_model(state):
+            start_model_server(state, find_endpoint(state.engine, name), datetime.now(UTC))
     except Exception as error:
         # Delete any half-created objects, so nothing serves without its route.
         model_servers.delete_endpoint(name)
         set_status(state.engine, name, "stopped")
         raise RuntimeError(f"Kubernetes did not create Endpoint {name}: {error}") from None
     return endpoint_summary(find_endpoint(state.engine, name), model_servers.environment.domain)
+
+
+def can_load_model(state) -> bool:
+    """Whether no other vLLM is starting or still leaving, as the next one would then misjudge the
+    GPU's free memory."""
+    if endpoints_in(state.engine, *config.ENDPOINT_STARTING_STATUSES):
+        return False
+    return len(state.cluster.gpu_pods()) <= len(endpoints_in(state.engine, "running"))
+
+
+# The status last: if the API stops in between, the Endpoint is still paused and starts again.
+def start_model_server(state, row, now: datetime) -> None:
+    state.model_servers.create_endpoint(row.manifests)
+    state.model_servers.start_model_server(row.manifests["deployment"])
+    set_status(state.engine, row.name, "pending", started_at=now)
 
 
 def traces_experiment_id(state, name: str) -> str | None:
@@ -265,19 +292,21 @@ def list_endpoints(engine: Engine, domain: str) -> list[dict]:
 
 
 def reconcile_endpoints(state) -> None:
-    """Each Endpoint's status from its pods: gone is stopped, failed lasts until one is ready."""
+    """Each Endpoint's status from its pods: gone is stopped, failed lasts until one is ready,
+    paused until its turn."""
     engine, model_servers = state.engine, state.model_servers
     with endpoints_lock:
         with engine.connect() as connection:
-            rows = connection.execute(select(endpoint).where(not_stopped)).all()
+            not_paused = endpoint.c.status != "paused"
+            rows = connection.execute(select(endpoint).where(not_stopped, not_paused)).all()
         for row in rows:
             status = model_servers.endpoint_state(row.name) or "stopped"
             if status == config.ENDPOINT_CRASHING:
                 fail_crashed_endpoint(state, row.name)
             elif status == "running":
                 set_status(engine, row.name, status, failure=None)
-            # Kubernetes keeps retrying, and one between attempts hasn't stopped failing.
-            elif row.status != "failed" or status == "stopped":
+            # Kubernetes keeps retrying a failed one, and a pause for training ends that.
+            elif row.status != "failed":
                 set_status(engine, row.name, status)
 
 
@@ -285,7 +314,9 @@ def fail_crashed_endpoint(state, name: str) -> None:
     """Marks it failed and says why; a log that can't be read is asked for again next round."""
     values = {}
     try:
-        values["failure"] = failure_reason(state.model_servers.endpoint_logs(name), "Restart")
+        values["failure"] = failure_reason(
+            state.model_servers.endpoint_logs(name), config.ENDPOINT_MEMORY_ADVICE
+        )
     except Exception:
         logger.exception("Reading the log of crashed Endpoint %s failed", name)
     set_status(state.engine, name, "failed", **values)

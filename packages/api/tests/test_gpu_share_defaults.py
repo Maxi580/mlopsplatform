@@ -9,7 +9,7 @@ from .test_datasets import jsonl, upload
 from .test_endpoints import contains, pod, register_adapter, restart, start, stop, vllm_args
 from .test_judge import save
 from .test_pipeline_request import BASE_MODEL, COMMIT, pipeline_request
-from .test_pipelines import submit, submittable, validate  # noqa: F401
+from .test_pipelines import submittable, validate  # noqa: F401
 
 GIB = 2**30
 LLAMA = "meta-llama/Llama-3-8B"
@@ -245,135 +245,71 @@ def validated(api, request):
     return response.json()
 
 
-def test_a_pipelines_share_is_calculated_and_shown_before_it_is_submitted(
+def warning(api, request) -> str | None:
+    return validated(api, request)["warning"]
+
+
+# 2 × 15 GiB + 2 GiB for an Adapter, 6 × 15 GiB + 2 GiB for `full`; a step may take 85%.
+def test_training_that_likely_runs_out_of_memory_is_warned_about_before_it_is_submitted(
     logged_in_api, base_model_files, cluster
 ):
-    with_gpu(cluster, 125, shared_with_system=True)
-
-    answer = validated(logged_in_api, pipeline_request())
-
-    assert answer["request"]["gpu_share"] == 0.3
-    assert answer["gpu_shares"] == {"finetune": 0.3}
-
-
-def test_a_full_phase_needs_more_than_an_adapter(logged_in_api, base_model_files, cluster):
-    with_gpu(cluster, 125, shared_with_system=True)
-    request = pipeline_request(phase={"method": "full", "lora": None})
-
-    assert validated(logged_in_api, request)["request"]["gpu_share"] == 0.75
-
-
-def test_the_largest_step_decides_the_pipelines_share(logged_in_api, base_model_files, cluster):
-    with_gpu(cluster, 125, shared_with_system=True)
-    request = pipeline_request()
-    request["finetune"]["phases"].append(
-        {
-            "algorithm": "sft",
-            "dataset": "dataset:chat",
-            "method": "full",
-            "settings": {"max_length": 64},
-        }
+    with_gpu(cluster, 24)
+    assert "about 32 GiB of GPU memory, and a step may take 20 GiB" in warning(
+        logged_in_api, pipeline_request()
     )
+
+    with_gpu(cluster, 40)
+    assert warning(logged_in_api, pipeline_request()) is None
+
+
+def test_the_largest_step_decides_the_warning(logged_in_api, base_model_files, cluster):
+    with_gpu(cluster, 40)
+    request = pipeline_request()
     request["finetune"]["phases"][0]["output"] = "merged"
+    full = {"algorithm": "sft", "dataset": "dataset:chat", "method": "full"}
+    request["finetune"]["phases"].append({**full, "settings": {"max_length": 64}})
 
-    assert validated(logged_in_api, request)["request"]["gpu_share"] == 0.75
-
-
-def test_a_users_gpu_share_wins(logged_in_api, base_model_files, cluster):
-    with_gpu(cluster, 125, shared_with_system=True)
-    request = {**pipeline_request(), "gpu_share": 0.4}
-
-    assert validated(logged_in_api, request)["gpu_shares"] == {"finetune": 0.4}
-
-
-def test_an_unknown_gpu_keeps_the_fixed_pipeline_share(logged_in_api, base_model_files):
-    assert validated(logged_in_api, pipeline_request())["request"]["gpu_share"] == 0.5
-
-
-def test_an_unknown_model_keeps_the_fixed_pipeline_share(logged_in_api, submittable, cluster):  # noqa: F811
-    with_gpu(cluster, 24)
-
-    assert validated(logged_in_api, pipeline_request())["request"]["gpu_share"] == 0.5
-
-
-def test_evaluates_own_vllm_is_sized_for_the_model_behind_its_output(
-    logged_in_api, base_model_files, cluster
-):
-    with_gpu(cluster, 125, shared_with_system=True)
-    request = {**pipeline_request(), "evaluate": {"benchmarks": ["lm_eval:gsm8k"]}}
-
-    answer = validated(logged_in_api, request)
-
-    serving = answer["request"]["evaluate"]["serving"]
-    assert (serving["gpu_memory_utilization"], serving["max_model_len"]) == (0.25, 8192)
-    assert answer["gpu_shares"] == {"finetune": 0.3, "evaluate": 0.25}
-
-
-def test_a_users_serving_share_wins(logged_in_api, base_model_files, cluster):
-    with_gpu(cluster, 125, shared_with_system=True)
-    serving = {"gpu_memory_utilization": 0.6}
-    request = {
-        **pipeline_request(),
-        "evaluate": {"benchmarks": ["lm_eval:gsm8k"], "serving": serving},
-    }
-
-    assert validated(logged_in_api, request)["gpu_shares"]["evaluate"] == 0.6
-
-
-def test_a_pipelines_calculated_share_stops_at_the_recommended_maximum(
-    logged_in_api, base_model_files, cluster
-):
-    with_gpu(cluster, 24)
-
-    assert validated(logged_in_api, pipeline_request())["request"]["gpu_share"] == 0.85
+    assert "about 92 GiB" in warning(logged_in_api, request)
 
 
 def test_a_teacher_beside_the_student_counts(
     logged_in_api, base_model_files, hugging_face, cluster
 ):
     on_the_hub(hugging_face, "big/teacher", 39525311232, LLAMA_CONFIG)
-    with_gpu(cluster, 125, shared_with_system=True)
-    request = pipeline_request(
-        phase={
-            **on_prompts(logged_in_api),
-            "algorithm": "distillation",
-            "teacher": f"hf:big/teacher@{COMMIT}",
-        }
-    )
+    with_gpu(cluster, 40)
+    teaching = {"algorithm": "distillation", "teacher": f"hf:big/teacher@{COMMIT}"}
+    request = pipeline_request(phase={**on_prompts(logged_in_api), **teaching})
 
-    assert validated(logged_in_api, request)["request"]["gpu_share"] == 0.55
+    assert "about 69 GiB" in warning(logged_in_api, request)
 
 
-def test_an_rl_phases_share_leaves_room_beside_colocated_vllm(
-    logged_in_api,
-    hugging_face,
-    submittable,  # noqa: F811
-    cluster,  # noqa: F811
-):
-    on_the_hub(hugging_face, BASE_MODEL, 2**20, TINY_CONFIG)
-    with_gpu(cluster, 125, shared_with_system=True)
+def test_colocated_vllm_counts_beside_training(logged_in_api, base_model_files, cluster):
     reward = {"weight": 1.0, "source": "def reward(sample, item):\n    return 1.0\n"}
-    request = pipeline_request(
-        phase={**on_prompts(logged_in_api), "algorithm": "grpo", "rewards": {"one": reward}}
-    )
-    resolved = validate(logged_in_api, request)
+    online = {"algorithm": "grpo", "rewards": {"one": reward}}
+    request = pipeline_request(phase={**on_prompts(logged_in_api), **online})
 
-    # 1.6% to train, beside the 30% vLLM takes out of the same share.
-    assert resolved.status_code == 200, resolved.text
-    assert resolved.json()["request"]["gpu_share"] == 0.35
+    # 32 GiB to train and vLLM's 30%, of which a step may take 85%.
+    with_gpu(cluster, 50)
+    assert "about 47 GiB" in warning(logged_in_api, request)
+    with_gpu(cluster, 60)
+    assert warning(logged_in_api, request) is None
 
 
-def test_a_submitted_pipeline_trains_on_its_stored_share_and_lists_it(
-    logged_in_api, base_model_files, cluster
+def test_nothing_is_warned_about_if_the_gpu_or_the_model_has_no_known_size(
+    logged_in_api, base_model_files, hugging_face, cluster
 ):
-    with_gpu(cluster, 125, shared_with_system=True)
+    assert warning(logged_in_api, pipeline_request()) is None
 
-    response = submit(logged_in_api)
+    with_gpu(cluster, 1)
+    del hugging_face.files[BASE_MODEL][config.WEIGHTS_INDEX_FILE]
+    assert warning(logged_in_api, pipeline_request()) is None
 
-    pipeline_id = response.json()["id"]
-    stored = logged_in_api.get(api_paths.PIPELINE.format(id=pipeline_id)).json()
-    assert stored["request"]["gpu_share"] == 0.3
-    assert logged_in_api.get(api_paths.PIPELINES).json()[0]["gpu_shares"] == {"finetune": 0.3}
-    # Submitted again, it keeps its share rather than a new calculation.
-    with_gpu(cluster, 24)
-    assert validated(logged_in_api, stored["request"])["request"]["gpu_share"] == 0.3
+
+def test_evaluates_own_vllm_takes_the_length_of_the_model_behind_its_output(
+    logged_in_api, base_model_files
+):
+    request = {**pipeline_request(), "evaluate": {"benchmarks": ["lm_eval:gsm8k"]}}
+
+    serving = validated(logged_in_api, request)["request"]["evaluate"]["serving"]
+
+    assert serving["max_model_len"] == 8192

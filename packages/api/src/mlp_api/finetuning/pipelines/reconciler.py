@@ -54,11 +54,10 @@ def reconcile_pipeline(state, row) -> None:
         values["failure"] = (
             config.RUN_DELETED_FAILURE
             if run is None
-            else failure_reason(kubeflow.failed_step_log(row.kubeflow_run_id), "Resume")
+            else failure_reason(
+                kubeflow.failed_step_log(row.kubeflow_run_id), config.PIPELINE_MEMORY_ADVICE
+            )
         )
-    waiting = run is not None and not finished
-    if waiting and kubeflow.is_waiting_for_gpu(row.kubeflow_run_id):
-        values["status"] = config.WAITING_FOR_GPU
     set_pipeline(engine, row.id, **values)
 
 

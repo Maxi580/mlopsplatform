@@ -7,10 +7,8 @@ export const ENDPOINT_LIST_REFRESH_MS = 5000;
 export const DRAFT_KEY = "mlp:new-pipeline";
 export const FINISHED_STATUSES = ["succeeded", "failed", "cancelled"];
 export const RESUMABLE_STATUSES = ["failed", "cancelled"];
-// The Stages that hold a Pipeline's `gpu_share`.
-export const TRAINING_STAGES = ["sweep", "finetune", "quantize", "speculate"];
-// Fields explained below them, not in an infobox; `vllm_gpu_memory_utilization` reserves nothing.
-export const GPU_SHARE_FIELDS = ["gpu_memory_utilization", "gpu_share"];
+// An Endpoint's GPU Share, explained below its field instead of in an infobox.
+export const GPU_SHARE_FIELD = "gpu_memory_utilization";
 // The last part of the name under which a section's further TRL/PEFT settings are kept.
 export const MORE_SETTINGS = "*";
 // Secret slot -> its label; the values travel beside the Pipeline Request, never inside it.

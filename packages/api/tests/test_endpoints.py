@@ -242,6 +242,7 @@ def test_full_weights_and_their_adapter_take_the_reasoning_parser_of_their_model
     register_adapter(model_registry, object_store, "my-sft", "model:my-model@1")
 
     start(logged_in_api, "model:my-model")
+    make_status(logged_in_api, cluster, "running")
     start(logged_in_api, "model:my-sft", name="sft")
 
     assert contains(vllm_args(cluster), ["--reasoning-parser", "qwen3"])
@@ -330,15 +331,14 @@ def test_endpoints_are_listed_newest_first_and_follow_their_pod(
     logged_in_api, qwen_on_the_hub, cluster
 ):
     start(logged_in_api, name="first")
-    start(logged_in_api, name="second")
-    cluster.endpoint_states["second"] = "running"
-
+    cluster.endpoint_states["first"] = "running"
     reconcile(logged_in_api)
+    start(logged_in_api, name="second")
 
     listed = endpoints(logged_in_api)
     assert [(e["name"], e["status"]) for e in listed] == [
-        ("second", "running"),
-        ("first", "pending"),
+        ("second", "pending"),
+        ("first", "running"),
     ]
     assert listed[0]["owner"] == "shared"
 
@@ -559,16 +559,17 @@ def test_a_later_crash_says_why_that_one_failed(logged_in_api, qwen_on_the_hub, 
     assert endpoints(logged_in_api)[0]["failure"] == "a new reason"
 
 
-def test_a_failed_endpoint_whose_deployment_disappeared_is_stopped(
+def test_a_failed_endpoint_without_its_deployment_still_says_it_failed(
     logged_in_api, qwen_on_the_hub, cluster
 ):
     start(logged_in_api)
     crash(logged_in_api, cluster)
-    del cluster.endpoints["chat"]
+    # As a pause for training leaves it.
+    cluster.stop_model_server("chat")
 
     reconcile(logged_in_api)
 
-    assert endpoints(logged_in_api)[0]["status"] == "stopped"
+    assert endpoints(logged_in_api)[0]["status"] == "failed"
 
 
 def test_an_endpoint_too_small_for_its_model_is_told_to_restart_with_a_larger_share(
@@ -579,7 +580,8 @@ def test_an_endpoint_too_small_for_its_model_is_told_to_restart_with_a_larger_sh
     crash(logged_in_api, cluster, "RuntimeError: No available memory for the cache blocks.\n")
 
     assert endpoints(logged_in_api)[0]["failure"] == (
-        "This GPU Share is too small for the model. Restart with a larger one."
+        "Too little GPU memory for the model. Restart with a larger GPU Share or use a smaller "
+        "model."
     )
 
 
@@ -794,13 +796,6 @@ def test_endpoints_require_login(api, cluster):
     assert stop(api).status_code == 401
     assert restart(api).status_code == 401
     assert delete_endpoint(api).status_code == 401
-
-
-def test_an_endpoint_waits_in_the_gpu_queue(logged_in_api, qwen_on_the_hub, cluster):
-    assert start(logged_in_api, f"hf:{QWEN}").status_code == 201
-
-    labels = cluster.endpoints["chat"]["deployment"]["metadata"]["labels"]
-    assert labels["kueue.x-k8s.io/queue-name"] == "gpu"
 
 
 def test_an_endpoint_requests_the_slices_of_its_share_of_gpu_memory(

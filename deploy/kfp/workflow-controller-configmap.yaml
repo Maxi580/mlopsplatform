@@ -1,10 +1,12 @@
 # Upstream's workflowDefaults plus podGC, minus its retryStrategy: Pipelines are never retried
 # automatically. Failed step pods stay until the workflow's TTL, so the API can read why they failed.
+# One workflow at a time, should the API ever start a second one.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: workflow-controller-configmap
 data:
+  parallelism: "1"
   workflowDefaults: |
     spec:
       podGC:

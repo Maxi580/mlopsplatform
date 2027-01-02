@@ -44,7 +44,6 @@ def platform_database(settings_configmap_env, tmp_path, monkeypatch):
     monkeypatch.setenv("SANDBOX_URL", "http://sandbox.mlp.test:8090")
     monkeypatch.setenv("PLATFORM_NAMESPACE", "mlp")
     monkeypatch.setenv("DOMAIN", "platform.test")
-    monkeypatch.setenv("GPU_QUEUE", "gpu")
     monkeypatch.setenv("GPU_REPORTER_PORT", "8020")
     # Tests reconcile by hand, so the background loop never races them.
     monkeypatch.setattr(config, "RECONCILE_INTERVAL", timedelta(days=1))
@@ -445,7 +444,6 @@ class FakeCluster:
         artifact_bucket="mlflow",
         api_url="http://api.mlp.test:8000",
         sandbox_url="http://sandbox.mlp.test:8090",
-        gpu_queue="gpu",
     )
     environment = EndpointEnvironment(
         namespace="mlp",
@@ -454,16 +452,18 @@ class FakeCluster:
         object_store_url="http://seaweedfs.test:8333",
         object_store_bucket="platform",
         mlflow_url="http://mlflow.test",
-        gpu_queue="gpu",
     )
 
     def __init__(self):
         self.secrets = {}
         self.secret_created = {}
         self.runs = {}
+        # Display name -> the ID of the run submitted under it.
+        self.run_ids = {}
         self.terminated = []
         self.deleted_runs = []
-        self.waiting_for_gpu = set()
+        # Pods still on the GPU, besides the Endpoints' own; each Deployment's pod goes with it.
+        self.busy_gpu_pods = []
         # Run ID -> the log of its first failed step.
         self.failed_step_logs = {}
         # Endpoint name -> its Kubernetes objects, and the state its pod is in.
@@ -477,15 +477,17 @@ class FakeCluster:
         # Each request sent to an Endpoint's Service directly, and what an Endpoint answers it.
         self.asked = []
         self.answers = {}
-        # Machine -> what its reporter answers, and the slices its pods hold.
+        # Machine -> what its reporter answers.
         self.gpu_readings = {}
-        self.gpu_slices = {}
 
     def machine_gpu_readings(self):
         return self.gpu_readings
 
-    def machine_gpu_slices(self):
-        return self.gpu_slices
+    def gpu_pods(self):
+        serving = [
+            f"endpoint-{name}" for name, found in self.endpoints.items() if "deployment" in found
+        ]
+        return serving + self.busy_gpu_pods
 
     def create_secret(self, name, values):
         self.secrets[name] = values
@@ -500,28 +502,41 @@ class FakeCluster:
     def submit_run(self, display_name, pipeline_spec):
         run_id = f"run-{len(self.runs) + 1}"
         self.runs[run_id] = KubeflowRun(state="PENDING", mlflow_run_url=None)
+        self.run_ids[display_name] = run_id
         self.submitted = {"display_name": display_name, "pipeline_spec": pipeline_spec}
         return run_id
+
+    def find_run_id(self, display_name):
+        return self.run_ids.get(display_name)
 
     def find_run(self, run_id):
         return self.runs.get(run_id)
 
     def terminate_run(self, run_id):
         self.terminated.append(run_id)
+        if run_id in self.runs:
+            self.runs[run_id] = KubeflowRun("CANCELED", self.runs[run_id].mlflow_run_url)
 
     def delete_run(self, run_id):
         self.runs.pop(run_id, None)
         self.deleted_runs.append(run_id)
 
-    def is_waiting_for_gpu(self, run_id):
-        return run_id in self.waiting_for_gpu
-
     def failed_step_log(self, run_id):
         return self.failed_step_logs.get(run_id, "")
 
     def create_endpoint(self, manifests):
-        name = manifests["deployment"]["metadata"]["labels"][config.ENDPOINT_LABEL]
-        self.endpoints[name] = manifests
+        name = manifests["service"]["metadata"]["labels"][config.ENDPOINT_LABEL]
+        self.endpoints[name] = {k: v for k, v in manifests.items() if k != "deployment"}
+
+    def start_model_server(self, deployment):
+        self.endpoints[deployment["metadata"]["labels"][config.ENDPOINT_LABEL]] |= {
+            "deployment": deployment
+        }
+
+    def stop_model_server(self, name):
+        self.endpoints.get(name, {}).pop("deployment", None)
+        self.endpoint_states.pop(name, None)
+        self.metrics.pop(name, None)
 
     def delete_endpoint(self, name):
         self.endpoints.pop(name, None)
@@ -529,7 +544,9 @@ class FakeCluster:
         self.deleted_endpoints.append(name)
 
     def endpoint_state(self, name):
-        return self.endpoint_states.get(name, "pending") if name in self.endpoints else None
+        if "deployment" not in self.endpoints.get(name, {}):
+            return None
+        return self.endpoint_states.get(name, "pending")
 
     def endpoint_logs(self, name):
         return self.logs.get(name, "")

@@ -186,7 +186,7 @@ def test_distill_runs_on_the_teachers_gpu_and_hands_its_dataset_to_finetune(logg
     assert inputs(tasks(cluster)["fetch"])["references"] == PINNED_BASE_MODEL
     step = container(cluster, "distill")
     assert step["command"] == ["mlp-stage", "distill"]
-    assert step["resources"]["accelerator"]["resourceCount"] == "6"
+    assert step["resources"]["accelerator"]["resourceCount"] == "20"
     assert {"name": "HF_HUB_OFFLINE", "value": "1"} in step["env"]
     handoff = finetune["inputs"]["parameters"]["distilled_dataset"]["taskOutputParameter"]
     assert handoff == {"producerTask": "distill", "outputParameterKey": "dataset"}

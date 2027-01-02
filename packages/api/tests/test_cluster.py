@@ -42,16 +42,44 @@ def kubernetes_requests(kind, cluster_call) -> list[tuple[str, str]]:
     return requests
 
 
-def test_an_endpoint_starts_with_its_deployment_service_and_route():
+def test_an_endpoint_starts_with_its_service_and_route_and_then_its_deployment():
     manifests = {"deployment": {}, "service": {}, "route": {}}
 
-    requests = kubernetes_requests(ModelServers, lambda cluster: cluster.create_endpoint(manifests))
+    def start(cluster):
+        cluster.create_endpoint(manifests)
+        cluster.start_model_server(manifests["deployment"])
 
-    assert requests == [
-        ("POST", "/apis/apps/v1/namespaces/mlp/deployments"),
+    assert kubernetes_requests(ModelServers, start) == [
         ("POST", "/api/v1/namespaces/mlp/services"),
         ("POST", "/apis/traefik.io/v1alpha1/namespaces/mlp/ingressroutes"),
+        ("POST", "/apis/apps/v1/namespaces/mlp/deployments"),
     ]
+
+
+def test_a_pause_deletes_only_the_deployment():
+    requests = kubernetes_requests(ModelServers, lambda cluster: cluster.stop_model_server("chat"))
+
+    assert requests == [("DELETE", "/apis/apps/v1/namespaces/mlp/deployments/endpoint-chat")]
+
+
+@pytest.mark.parametrize(
+    ("call", "expected"),
+    [
+        (lambda cluster: cluster.create_endpoint({"service": {}, "route": {}}), 409),
+        (lambda cluster: cluster.start_model_server({}), 409),
+        (lambda cluster: cluster.stop_model_server("chat"), 404),
+    ],
+)
+def test_an_object_already_created_or_deleted_is_fine_but_nothing_else(call, expected):
+    def refusing(status):
+        def request(method, url, **_):
+            raise ApiException(status=status)
+
+        return with_kubernetes(ModelServers, request)
+
+    call(refusing(expected))
+    with pytest.raises(ApiException):
+        call(refusing(500))
 
 
 def test_an_endpoint_stops_by_deleting_its_deployment_service_and_route():
@@ -64,21 +92,12 @@ def test_an_endpoint_stops_by_deleting_its_deployment_service_and_route():
     ]
 
 
-def cluster_listing(conditions: list[dict] = ()) -> Kubeflow:
-    """A cluster whose run has one Pending pod with the conditions."""
-    pods = {"items": [{"status": {"phase": "Pending", "conditions": list(conditions)}}]}
-
-    def request(method, url, **_):
-        return SimpleNamespace(status=200, data=json.dumps(pods).encode(), getheaders=lambda: {})
-
-    return with_kubernetes(Kubeflow, request)
-
-
-def pod(node: str | None, phase: str = "Running", ip: str = "10.0.0.1", limits=None) -> dict:
+def pod(name: str, node: str | None = "host", ip: str = "10.0.0.1", limits=None) -> dict:
     container = {"name": "main", "resources": {"limits": limits or {}}}
     return {
+        "metadata": {"name": name},
         "spec": {"nodeName": node, "containers": [container]},
-        "status": {"phase": phase, "podIP": ip},
+        "status": {"phase": "Running", "podIP": ip},
     }
 
 
@@ -91,21 +110,20 @@ def cluster_with_pods(pods_by_namespace: dict[str, list[dict]]) -> Cluster:
     return with_kubernetes(Cluster, request)
 
 
-def test_a_machines_slices_add_up_from_the_steps_and_endpoints_scheduled_on_it():
+def test_every_pod_that_asks_for_the_gpu_counts_scheduled_or_not():
     gpu = {"nvidia.com/gpu": "6"}
     cluster = cluster_with_pods(
         {
-            "kubeflow": [pod("host", limits=gpu), pod("joined", limits=gpu), pod("host")],
-            # Still downloading its model, it holds its slices already.
-            "mlp": [pod("host", "Pending", limits=gpu), pod(None, "Pending", limits=gpu)],
+            "kubeflow": [pod("step", limits=gpu), pod("fetch")],
+            "mlp": [pod("endpoint-chat", limits=gpu), pod("waiting", node=None, limits=gpu)],
         }
     )
 
-    assert cluster.machine_gpu_slices() == {"host": 12, "joined": 6}
+    assert cluster.gpu_pods() == ["step", "endpoint-chat", "waiting"]
 
 
-def test_only_pods_still_holding_slices_are_asked_for():
-    requests = kubernetes_requests(Cluster, lambda cluster: cluster.machine_gpu_slices())
+def test_only_pods_that_havent_finished_are_asked_for():
+    requests = kubernetes_requests(Cluster, lambda cluster: cluster.gpu_pods())
 
     selector = "fieldSelector=status.phase%21%3DSucceeded%2Cstatus.phase%21%3DFailed"
     assert requests == [
@@ -118,9 +136,9 @@ def test_a_machine_whose_reporter_does_not_answer_is_skipped(monkeypatch):
     cluster = cluster_with_pods(
         {
             "mlp": [
-                pod("host", ip="10.0.0.1"),
-                pod("joined", ip="10.0.0.2"),
-                pod("broken", ip="10.0.0.3"),
+                pod("reporter-1", "host", "10.0.0.1"),
+                pod("reporter-2", "joined", "10.0.0.2"),
+                pod("reporter-3", "broken", "10.0.0.3"),
             ]
         }
     )
@@ -151,18 +169,24 @@ def test_only_running_reporters_are_read():
     ]
 
 
-def test_a_step_kueue_holds_back_until_a_gpu_is_free_waits_for_a_gpu():
-    gated = {"type": "PodScheduled", "status": "False", "reason": "SchedulingGated"}
+def test_a_run_is_found_by_its_name():
+    asked = []
 
-    assert cluster_listing([gated]).is_waiting_for_gpu("run-1")
+    def answer(request):
+        asked.append(json.loads(request.url.params["filter"]))
+        name = asked[-1]["predicates"][0]["string_value"]
+        found = {"runs": [{"run_id": "run-7"}], "total_size": 1} if name == "qwen-7" else {}
+        return httpx.Response(200, json=found)
 
+    kubeflow = Kubeflow.__new__(Kubeflow)
+    kubeflow.kubeflow = httpx.Client(
+        base_url="http://kfp.test/apis/v2beta1", transport=httpx.MockTransport(answer)
+    )
 
-def test_a_step_the_scheduler_finds_no_gpu_for_waits_for_a_gpu():
-    message = "0/1 nodes are available: 1 Insufficient nvidia.com/gpu."
-    unschedulable = {"type": "PodScheduled", "status": "False", "reason": "Unschedulable"}
-
-    assert cluster_listing([{**unschedulable, "message": message}]).is_waiting_for_gpu("run-1")
-    assert not cluster_listing([unschedulable]).is_waiting_for_gpu("run-1")
+    assert kubeflow.find_run_id("qwen-7") == "run-7"
+    assert kubeflow.find_run_id("qwen-8") is None
+    predicate = {"operation": "EQUALS", "key": "display_name", "string_value": "qwen-7"}
+    assert asked[0] == {"predicates": [predicate]}
 
 
 UNSCHEDULABLE = {
@@ -221,13 +245,10 @@ def endpoint_cluster(
     return with_kubernetes(ModelServers, request)
 
 
-@pytest.mark.parametrize(
-    "condition",
-    [{"type": "PodScheduled", "status": "False", "reason": "SchedulingGated"}, UNSCHEDULABLE],
-    ids=["gated", "unschedulable"],
-)
-def test_an_endpoint_held_back_for_gpus_is_waiting_for_a_gpu(condition):
-    assert endpoint_cluster(conditions=[condition]).endpoint_state("chat") == "waiting for GPU"
+def test_an_endpoint_the_scheduler_finds_no_gpu_for_is_waiting_for_a_gpu():
+    cluster = endpoint_cluster(conditions=[UNSCHEDULABLE])
+
+    assert cluster.endpoint_state("chat") == "waiting for GPU"
 
 
 def test_an_endpoint_unschedulable_for_another_reason_is_pending():

@@ -307,7 +307,7 @@ choose_gpu_slices() {
   fi
 }
 
-# So the first jobs find what Kueue counts; a machine that is down keeps reporting its old offer.
+# So the first jobs find the slices they ask for; a machine that is down keeps reporting its old offer.
 wait_for_gpu_slices() {
   log "Waiting until the device plugin offers each GPU as $GPU_SLICES slices"
   local offered gpus attempt
@@ -320,28 +320,17 @@ wait_for_gpu_slices() {
   echo "warning: the device plugin offers $offered, not $(( GPU_COUNT * GPU_SLICES )); is a machine down?"
 }
 
-# Before the platform chart, which creates the GPU queue.
-install_kueue() {
-  log "Installing Kueue"
-  NAMESPACES="$(value .namespaces.platform),$(value .namespaces.kubeflow)" yq     '.kueue | .managedJobsNamespaceSelector.matchExpressions[0].values = (strenv(NAMESPACES) | split(","))'     "$VALUES" > "$WORK/kueue.yaml"
-  helm upgrade --install kueue oci://registry.k8s.io/kueue/charts/kueue --version "$(value .versions.kueue)"     --namespace "$(value .namespaces.kueue)" --create-namespace     --set-file managerConfig.controllerManagerConfigYaml="$WORK/kueue.yaml" --wait --timeout 10m
-}
-
 install_platform_chart() {
   log "Installing the platform chart (API, Sandbox, Runner, Endpoint Proxy, Web UI, Postgres, TLS, routes)"
   helm upgrade --install mlp "$ROOT/deploy/chart" --namespace "$(value .namespaces.platform)" \
     -f "$VALUES" --set images.tag="$TAG" --set settings.gpu_count="$GPU_COUNT" \
-    --set settings.gpu_sharing="$GPU_SHARING" --set gpuQuota="$(( GPU_COUNT * GPU_SLICES ))" --wait --timeout 10m
+    --set settings.gpu_sharing="$GPU_SHARING" --wait --timeout 10m
 }
 
 # On the new API: Endpoint Deployments and Kubeflow runs outlive the chart upgrade.
 stop_running_work() {
   log "Cancelling running Pipelines and stopping Endpoints"
   kubectl -n "$(value .namespaces.platform)" exec deploy/api -- stop-running-work
-  # Kueue's record of each GPU workload; nothing runs any more, so none may hold a GPU.
-  for namespace in "$(value .namespaces.platform)" "$(value .namespaces.kubeflow)"; do
-    kubectl -n "$namespace" delete workloads.kueue.x-k8s.io --all --ignore-not-found
-  done
 }
 
 # Asked on the first run only; the API stores just its hash, which survives re-installs.
@@ -516,7 +505,6 @@ wait_for_gpu_slices
 build_images
 create_credentials
 create_certificate
-install_kueue
 install_platform_chart
 stop_running_work
 set_shared_password

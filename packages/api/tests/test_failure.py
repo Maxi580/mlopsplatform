@@ -3,6 +3,7 @@ import pytest
 from mlp_api.gpu.cluster import failure_reason
 from mlp_core import config
 
+ENDPOINT, PIPELINE = config.ENDPOINT_MEMORY_ADVICE, config.PIPELINE_MEMORY_ADVICE
 FREE_MEMORY = (
     "ValueError: Free memory on device cuda:0 (1/8 GiB) on startup is less than desired GPU "
     "memory utilization (0.9, 7 GiB). Decrease GPU memory utilization or reduce GPU memory used "
@@ -30,12 +31,13 @@ RELEASED = (
         (
             "RuntimeError: No available memory for the cache blocks. Try increasing "
             "`gpu_memory_utilization` when initializing the engine.",
-            "This GPU Share is too small for the model. Restart with a larger one.",
+            "Too little GPU memory for the model. Restart with a larger GPU Share or use a "
+            "smaller model.",
         ),
         (
             ONE_REQUEST,
-            "This GPU Share can't hold one request of `max_model_len`. Restart with a larger one "
-            "or a lower `max_model_len`.",
+            "Too little GPU memory for one request of `max_model_len`. Restart with a larger GPU "
+            "Share or use a smaller model, or lower `max_model_len`.",
         ),
         (
             "    assert init_free_memory >= free_gpu_memory\nAssertionError",
@@ -49,7 +51,7 @@ RELEASED = (
     ],
 )
 def test_a_vllm_memory_error_gets_its_plain_message(log, message):
-    assert failure_reason(f"loading\n{log}\n  and a traceback after it", "Restart") == message
+    assert failure_reason(f"loading\n{log}\n  and a traceback after it", ENDPOINT) == message
 
 
 @pytest.mark.parametrize(
@@ -61,16 +63,19 @@ def test_a_vllm_memory_error_gets_its_plain_message(log, message):
     ],
 )
 def test_running_out_of_memory_gets_its_plain_message(error):
-    assert failure_reason(error, "Restart") == (
-        "Out of GPU memory. Raise the GPU Share, stop something else, or use a smaller model or "
-        "batch."
+    assert failure_reason(error, ENDPOINT) == (
+        "Out of GPU memory. Restart with a larger GPU Share or use a smaller model."
     )
 
 
 def test_a_pipeline_is_told_to_resume_instead():
-    assert failure_reason(FREE_MEMORY, "Resume").endswith("Stop something, then Resume.")
-    assert failure_reason(RELEASED, "Resume") == (
+    assert failure_reason(FREE_MEMORY, PIPELINE).endswith("Stop something, then Resume.")
+    assert failure_reason(RELEASED, PIPELINE) == (
         "Another job released memory while this one was starting. Resume it."
+    )
+    assert failure_reason("CUDA out of memory", PIPELINE) == (
+        "Out of GPU memory. Submit it again with a smaller or quantized model, `qlora` or a "
+        "smaller batch."
     )
 
 
@@ -78,16 +83,16 @@ def test_a_rewards_memory_limit_in_the_sandbox_doesnt_match():
     log = f"The reward {config.REWARD_FAILURES['memory_limit']}"
 
     assert "ran out of memory" in log
-    assert failure_reason(log, "Resume") == log
+    assert failure_reason(log, PIPELINE) == log
 
 
 def test_a_failure_with_no_match_shows_the_last_log_lines():
     lines = [f"line {index}" for index in range(30)]
 
-    shown = failure_reason("\n".join(lines), "Restart")
+    shown = failure_reason("\n".join(lines), ENDPOINT)
 
     assert shown == "\n".join(lines[-config.FAILURE_SHOWN_LINES :])
 
 
 def test_no_log_says_so():
-    assert failure_reason("", "Restart") == config.NO_LOG_FAILURE
+    assert failure_reason("", ENDPOINT) == config.NO_LOG_FAILURE

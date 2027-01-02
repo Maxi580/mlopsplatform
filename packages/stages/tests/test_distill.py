@@ -128,6 +128,7 @@ def step(monkeypatch, tmp_path, s3):
 
     monkeypatch.setattr(distill_main, "download_dataset_version", download)
     monkeypatch.setenv("MLFLOW_RUN_ID", "run-1")
+    monkeypatch.setenv("GPU_SHARE", "0.85")
     monkeypatch.setenv("API_URL", "http://api.test:8000")
     monkeypatch.setenv("MLP_STEP_TOKEN", "step-token")
     # main() wraps stdout and stderr; monkeypatch puts the originals back.

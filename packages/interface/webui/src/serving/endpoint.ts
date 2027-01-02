@@ -26,7 +26,7 @@ export type Endpoint = {
   derived: { parameter_count: number | null; tools: boolean; max_model_len: number | null };
   // Whether the Judge scores every `every`th answer, at most `max_per_hour`.
   judging: Judging;
-  // Null while it is waiting for a GPU, pending, loading or unreachable.
+  // Null while it is paused, waiting for a GPU, loading or unreachable.
   stats: EndpointStatsSummary | null;
 };
 
@@ -170,12 +170,11 @@ export type PublishedSchema = {
   acceleration_benchmark?: AccelerationBenchmark;
 };
 
-// The serving options of `evaluate` and Teachers are an Endpoint's, so the schema publishes them.
 export function servingOptionsForm(schema: PublishedSchema): FormSection {
   const { $defs, acceleration_benchmark } = schema;
   // Each option keeps its results; the benchmark's intro and terms are for the Quantize section.
   const { benchmark: _, ...form } = pipelineForm({
-    ...$defs.ServingOptions,
+    ...$defs.EndpointOptions,
     $defs,
     acceleration_benchmark,
   });

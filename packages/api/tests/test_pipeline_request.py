@@ -112,7 +112,6 @@ def validate(hugging_face, engine, chat_dataset, model_registry, object_store, p
             model_registry,
             object_store,
             settings,
-            None,
         )
 
     return run

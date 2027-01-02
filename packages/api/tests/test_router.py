@@ -1,8 +1,10 @@
 import base64
 import json
+from datetime import UTC, datetime
 
 import pytest
 
+from mlp_api.serving.endpoints.pausing import pause_endpoints, restore_next_endpoint
 from mlp_api.serving.router.lifecycle import reconcile_router
 from mlp_core import api_paths, config
 
@@ -189,6 +191,23 @@ def test_the_router_key_opens_the_router_only_while_it_is_on(
     assert verify(logged_in_api, "wrong").status_code == 401
 
 
+def test_the_router_answers_503_while_every_endpoint_is_paused_for_training(
+    logged_in_api, decision_model_on_the_hub, cluster
+):
+    start(logged_in_api)
+    save(logged_in_api, enabled=True)
+    key = router(logged_in_api)["key"]
+    pause_endpoints(logged_in_api.app.state)
+
+    response = verify(logged_in_api, key)
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "60"
+
+    restore_next_endpoint(logged_in_api.app.state, datetime.now(UTC))
+    make_status(logged_in_api, cluster, "running")
+    assert verify(logged_in_api, key).status_code == 200
+
+
 def test_a_refreshed_router_key_replaces_the_old_one(
     logged_in_api, decision_model_on_the_hub, cluster
 ):
@@ -210,11 +229,11 @@ def test_the_candidates_are_the_running_endpoints_with_what_the_proxy_needs(
     hugging_face.parameters[QWEN] = 600
     notes = [{"label": "Strengths", "text": "SQL"}]
     start(logged_in_api, tags=["sql"], notes=notes, max_model_len=4096)
-    start(logged_in_api, name="old")
-    save(logged_in_api, enabled=True, prompt="Prefer German models.")
     make_status(logged_in_api, cluster, "running")
+    save(logged_in_api, enabled=True, prompt="Prefer German models.")
     cluster.endpoint_states[HOSTED] = "running"
     rounds(logged_in_api)
+    start(logged_in_api, name="old")
 
     found = candidates(logged_in_api)
 

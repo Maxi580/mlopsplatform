@@ -11,10 +11,10 @@ const schema = {
     Evaluate: {
       type: "object",
       properties: {
-        serving: { anyOf: [{ $ref: "#/$defs/ServingOptions" }, { type: "null" }] },
+        serving: { anyOf: [{ $ref: "#/$defs/EndpointOptions" }, { type: "null" }] },
       },
     },
-    ServingOptions: {
+    EndpointOptions: {
       type: "object",
       properties: {
         max_model_len: {
@@ -272,6 +272,7 @@ test.each([
   ["running", ["Judge", "Profile", "Stop"]],
   ["pending", ["Judge", "Profile", "Stop"]],
   ["waiting for GPU", ["Judge", "Profile", "Stop"]],
+  ["paused", ["Judge", "Profile", "Stop"]],
   ["failed", ["Judge", "Profile", "Restart", "Stop"]],
   ["stopped", ["Judge", "Profile", "Restart", "Delete chat"]],
 ])("a %s Endpoint's row offers %j", async (status, actions) => {
@@ -336,24 +337,24 @@ test("a Restart that is refused says why", async () => {
   expect(await screen.findByText("Can't serve Endpoint old again")).toBeInTheDocument();
 });
 
-const RESERVED_LINE = "Currently reserved: 35% of this GPU · Recommended max: 85%";
+const MAXIMUM_LINE = "Recommended max: 85%";
 
-test("a GPU Share field says what it means and how full the fullest machine is", async () => {
+test("a GPU Share field says what it means and up to where it is safe", async () => {
   fakeApi({
     ...routes,
-    "GET /api/gpu": [200, { reserved_percent: 35, recommended_max: 0.85 }],
+    "GET /api/gpu": [200, { recommended_max: 0.85 }],
   });
   renderApp("/serving");
 
   const start = (await screen.findByRole("heading", { name: "Start an Endpoint" })).parentElement!;
-  expect(await within(start).findByText(RESERVED_LINE)).toBeInTheDocument();
+  expect(await within(start).findByText(MAXIMUM_LINE)).toBeInTheDocument();
   expect(within(start).getByText("The share of GPU memory vLLM may take.")).toBeInTheDocument();
 });
 
 test("the Restart field has the same line", async () => {
   fakeApi({
     ...routes,
-    "GET /api/gpu": [200, { reserved_percent: 35, recommended_max: 0.85 }],
+    "GET /api/gpu": [200, { recommended_max: 0.85 }],
   });
   renderApp("/serving");
 
@@ -361,20 +362,8 @@ test("the Restart field has the same line", async () => {
   await userEvent.click(within(stopped).getByRole("button", { name: /restart/i }));
 
   const form = screen.getByRole("button", { name: "Restart old" }).closest("form")!;
-  expect(await within(form).findByText(RESERVED_LINE)).toBeInTheDocument();
+  expect(await within(form).findByText(MAXIMUM_LINE)).toBeInTheDocument();
   expect(within(form).getByText("The share of GPU memory vLLM may take.")).toBeInTheDocument();
-});
-
-test("the line is left out if what is reserved can't be read", async () => {
-  fakeApi({
-    ...routes,
-    "GET /api/gpu": [200, { reserved_percent: null, recommended_max: 0.85 }],
-  });
-  renderApp("/serving");
-
-  const start = (await screen.findByRole("heading", { name: "Start an Endpoint" })).parentElement!;
-  await within(start).findByText("The share of GPU memory vLLM may take.");
-  await waitFor(() => expect(screen.queryByText(/Currently reserved/)).not.toBeInTheDocument());
 });
 
 test("the model picker lists our Model Versions first, then open-source models", async () => {
@@ -492,7 +481,7 @@ test("the benchmark's results show for an FP8 KV cache and a Speculator's method
     default: "auto",
     title: "Kv Cache Dtype",
   };
-  const serving = schema.$defs.ServingOptions;
+  const serving = schema.$defs.EndpointOptions;
   const benchmark = {
     intro: "We benchmarked these methods on 7 open models.",
     terms: "Ranges are across the models in each size class.",
@@ -516,7 +505,7 @@ test("the benchmark's results show for an FP8 KV cache and a Speculator's method
         ...schema,
         $defs: {
           ...schema.$defs,
-          ServingOptions: {
+          EndpointOptions: {
             ...serving,
             properties: { ...serving.properties, kv_cache_dtype: kvCache },
           },

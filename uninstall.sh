@@ -8,7 +8,7 @@ install_yq
 load_values
 
 platform=$(value .namespaces.platform) kubeflow=$(value .namespaces.kubeflow)
-mlflow=$(value .namespaces.mlflow) kueue=$(value .namespaces.kueue)
+mlflow=$(value .namespaces.mlflow)
 
 domain=$(helm get values mlp --namespace "$platform" 2>/dev/null | yq '.domain // ""')
 [[ -n $domain ]] || domain=$platform
@@ -18,7 +18,6 @@ read -rp "This deletes the platform and ALL its data. Type '$domain' to confirm:
 log "Removing releases and manifests"
 helm uninstall mlp --namespace "$platform" --ignore-not-found --wait
 helm uninstall mlflow --namespace "$mlflow" --ignore-not-found --wait
-helm uninstall kueue --namespace "$kueue" --ignore-not-found --wait
 kubectl delete -k "$(kfp_manifests cluster-scoped-resources)" --ignore-not-found
 # Older platforms' cache deployer made it at runtime, so no manifest removes it.
 kubectl delete mutatingwebhookconfiguration "cache-webhook-$kubeflow" --ignore-not-found
@@ -26,7 +25,7 @@ kubectl delete -f "$(device_plugin_manifest)" --ignore-not-found
 kubectl -n kube-system delete configmap nvidia-device-plugin-config --ignore-not-found
 
 log "Removing namespaces and volumes"
-namespaces=("$platform" "$kubeflow" "$mlflow" "$kueue")
+namespaces=("$platform" "$kubeflow" "$mlflow")
 kubectl delete namespace "${namespaces[@]}" --ignore-not-found
 for namespace in "${namespaces[@]}"; do
   kubectl get pv -o yaml \

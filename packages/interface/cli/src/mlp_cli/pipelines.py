@@ -7,11 +7,11 @@ import yaml
 from mlp_cli.api import api_client, exit_on_error
 from mlp_cli.profile import build_pipeline_request, load_profile
 from mlp_cli.secrets import collect_secrets
-from mlp_core import api_paths, config
+from mlp_core import api_paths
 
 FinetunePhases = Annotated[str, typer.Option(help="Phases from the CLI Profile, e.g. sft,dpo")]
 PipelineName = Annotated[str | None, typer.Option(help="Pipeline name; default: the Profile's")]
-DryRun = Annotated[bool, typer.Option(help="Only list what the Pipeline would download")]
+DryRun = Annotated[bool, typer.Option(help="Only show what it would download and pause")]
 Evaluate = Annotated[bool, typer.Option(help="Run the Profile's benchmarks on its model")]
 Distill = Annotated[bool, typer.Option(help="First distill the Profile's prompts with its Teacher")]
 Quantize = Annotated[
@@ -38,6 +38,7 @@ def validate(
     chosen = (finetune, name, evaluate, distill, quantize, speculate, sweep)
     resolved = send_pipeline_request(api_paths.VALIDATE_PIPELINE, *chosen)
     typer.echo(yaml.safe_dump(resolved["request"], sort_keys=False))
+    print_gpu_turn(resolved)
     typer.echo("Valid")
 
 
@@ -54,9 +55,12 @@ def run(
     """Submit the Pipeline Request built from the CLI Profile; returns once it is queued."""
     chosen = (finetune, name, evaluate, distill, quantize, speculate, sweep)
     if dry_run:
-        print_downloads(send_pipeline_request(api_paths.VALIDATE_PIPELINE, *chosen))
+        previewed = send_pipeline_request(api_paths.VALIDATE_PIPELINE, *chosen)
+        print_downloads(previewed)
+        print_gpu_turn(previewed)
         return
     pipeline = send_pipeline_request(api_paths.PIPELINES, *chosen)
+    print_gpu_turn(pipeline)
     typer.echo(f"Submitted Pipeline {pipeline['id']}; follow it with `mlp ls`")
 
 
@@ -77,31 +81,9 @@ def request(pipeline_id: Annotated[int, typer.Argument(help="ID from `mlp ls`")]
 
 def resume(
     pipeline_id: Annotated[int, typer.Argument(help="ID from `mlp ls`")],
-    gpu_share: Annotated[
-        float | None,
-        typer.Option(help=f"{config.TRAINING_GPU_SHARE_HINT} {config.GPU_SHARE_LEFT_OUT_HINT}"),
-    ] = None,
-    distill_gpu_share: Annotated[
-        float | None,
-        typer.Option(
-            help=f"`distill`: {config.VLLM_GPU_SHARE_HINT} {config.GPU_SHARE_LEFT_OUT_HINT}"
-        ),
-    ] = None,
-    evaluate_gpu_share: Annotated[
-        float | None,
-        typer.Option(
-            help=f"`evaluate`: {config.VLLM_GPU_SHARE_HINT} {config.GPU_SHARE_LEFT_OUT_HINT}"
-        ),
-    ] = None,
 ) -> None:
     """Continue a failed or cancelled Pipeline as a new one, reusing what it finished."""
     submission = {"secrets": collect_secrets(load_profile())}
-    if gpu_share is not None:
-        submission["gpu_share"] = gpu_share
-    entered = {"distill": distill_gpu_share, "evaluate": evaluate_gpu_share}
-    serving_shares = {stage: share for stage, share in entered.items() if share is not None}
-    if serving_shares:
-        submission["serving_shares"] = serving_shares
     with api_client() as client:
         response = client.post(api_paths.RESUME_PIPELINE.format(id=pipeline_id), json=submission)
     pipeline = exit_on_error(response).json()
@@ -205,6 +187,17 @@ def print_downloads(answer: dict) -> None:
         f"{format_bytes(answer['download_bytes'])} to download, "
         f"{format_bytes(answer['cached_bytes'])} already cached"
     )
+
+
+def print_gpu_turn(answer: dict) -> None:
+    """Prints the Pipeline's place in line, the Endpoints it pauses and the memory warning."""
+    gpu = answer.get("gpu")
+    if gpu:
+        typer.echo(f"Place in line for the GPU: {gpu['position']}")
+    if gpu and gpu["pauses"]:
+        typer.echo(f"Pauses these Endpoints while it runs: {', '.join(gpu['pauses'])}")
+    if answer.get("warning"):
+        typer.echo(f"Warning: {answer['warning']}")
 
 
 # Binary units, like the Web UI.

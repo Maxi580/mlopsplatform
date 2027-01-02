@@ -167,7 +167,7 @@ def test_evaluate_serves_the_model_with_vllm_on_a_gpu_offline(logged_in_api, clu
     step = container(cluster, "evaluate")
     assert step["image"] == "mlp-gpu:test"
     assert step["command"] == ["mlp-stage", "evaluate"]
-    assert step["resources"]["accelerator"]["resourceCount"] == "6"
+    assert step["resources"]["accelerator"]["resourceCount"] == "20"
     for variable in ("HF_HUB_OFFLINE", "HF_DATASETS_OFFLINE"):
         assert {"name": variable, "value": "1"} in step["env"]
     assert {"name": "AWS_ENDPOINT_URL", "value": "http://seaweedfs.test:8333"} in step["env"]
@@ -244,28 +244,7 @@ def test_bfcl_needs_a_model_with_a_tool_parser_or_an_override(logged_in_api, hug
     assert response.json()["request"]["evaluate"]["serving"]["tool_parser"] == "pythonic"
 
 
-def test_evaluates_vllm_requests_its_serving_share_and_gets_it_as_the_step_env(
-    logged_in_api, cluster
-):
-    submit(logged_in_api, evaluating(serving={"gpu_memory_utilization": 0.33}))
-
-    step = container(cluster, "evaluate")
-    assert step["resources"]["accelerator"]["resourceCount"] == "7"
-    assert {"name": "GPU_SHARE", "value": "0.33"} in step["env"]
-
-
-def test_a_serving_share_above_1_is_refused(logged_in_api):
-    found = errors(logged_in_api, evaluating(serving={"gpu_memory_utilization": 1.1}))
+def test_evaluates_vllm_has_the_whole_gpu_so_a_serving_share_is_refused(logged_in_api):
+    found = errors(logged_in_api, evaluating(serving={"gpu_memory_utilization": 0.5}))
 
     assert ["evaluate", "serving", "gpu_memory_utilization"] in [e["loc"] for e in found]
-
-
-def test_a_step_takes_whole_gpus_and_no_share_while_sharing_is_off(logged_in_api, cluster):
-    app = logged_in_api.app
-    app.state.settings = app.state.settings.model_copy(update={"gpu_sharing": False})
-
-    submit(logged_in_api, evaluating(serving={"gpu_memory_utilization": 0.33}))
-
-    step = container(cluster, "evaluate")
-    assert step["resources"]["accelerator"]["resourceCount"] == "1"
-    assert "GPU_SHARE" not in [variable["name"] for variable in step["env"]]

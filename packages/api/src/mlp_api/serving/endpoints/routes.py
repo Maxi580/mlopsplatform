@@ -196,7 +196,8 @@ def refresh_key(name: str, request: Request) -> dict:
 # Traefik's forwardAuth on every Endpoint route, which it sends the request's path and headers.
 @router.get(api_paths.VERIFY_ENDPOINT_KEY)
 def verify_endpoint_key(request: Request, response: Response) -> dict:
-    """Where the Endpoint Proxy sends and traces the request, as headers; 401 without its key."""
+    """Where the Endpoint Proxy sends and traces the request, as headers; 401 without its key, 503
+    while the Endpoint is paused."""
     # 1. The Endpoint's UUID, the path segment after the route prefix.
     path = urlsplit(request.headers.get("x-forwarded-uri", "")).path
     prefix = config.ENDPOINT_PATH_PREFIX.split("{")[0]
@@ -207,15 +208,24 @@ def verify_endpoint_key(request: Request, response: Response) -> dict:
     # 2. Whether the bearer token opens that Endpoint.
     state = request.app.state
     name = opened_endpoint(request, endpoint_uuid)
+    found = find_endpoint(state.engine, name)
+    # Feedback on earlier answers goes to the API.
+    is_feedback = path == api_paths.ENDPOINT_FEEDBACK.format(uuid=endpoint_uuid)
+    if found.status == "paused" and not is_feedback:
+        raise paused_for_training()
 
     # 3. Its vLLM, experiment and Harnesses, which Traefik puts over whatever the client sent.
     experiment_id = traces_experiment_id(state, name) or config.PROXY_UNTRACED
     namespace = state.model_servers.environment.namespace
     response.headers[config.PROXY_UPSTREAM_HEADER] = endpoint_service_url(name, namespace)
     response.headers[config.PROXY_EXPERIMENT_HEADER] = experiment_id
-    found = find_endpoint(state.engine, name)
     response.headers[config.PROXY_HARNESSES_HEADER] = proxy_harnesses_header(state.engine, found)
     return {}
+
+
+def paused_for_training() -> HTTPException:
+    headers = {"Retry-After": str(config.ENDPOINT_PAUSED_RETRY_AFTER)}
+    return HTTPException(503, config.ENDPOINT_PAUSED_MESSAGE, headers)
 
 
 # Applies from the Endpoint's next request, running or not.

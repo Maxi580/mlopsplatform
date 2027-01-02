@@ -14,8 +14,6 @@ class EndpointEnvironment:
     object_store_url: str
     object_store_bucket: str
     mlflow_url: str
-    # The Kueue LocalQueue an Endpoint waits in for its GPUs.
-    gpu_queue: str
 
     @classmethod
     def from_environment(cls) -> "EndpointEnvironment":
@@ -26,7 +24,6 @@ class EndpointEnvironment:
             object_store_url=os.environ["S3_ENDPOINT_URL"],
             object_store_bucket=os.environ["S3_BUCKET"],
             mlflow_url=os.environ["MLFLOW_URL"],
-            gpu_queue=os.environ["GPU_QUEUE"],
         )
 
 

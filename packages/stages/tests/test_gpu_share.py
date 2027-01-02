@@ -23,14 +23,6 @@ def rl_phase(**settings) -> Phase:
     return Phase(algorithm="grpo", dataset="dataset:rows@1", rewards=REWARDS, settings=settings)
 
 
-def test_a_step_without_a_gpu_share_is_not_capped(monkeypatch, fractions):
-    monkeypatch.delenv("GPU_SHARE", raising=False)
-
-    cap_gpu_memory()
-
-    assert fractions == []
-
-
 def test_a_step_is_capped_at_its_gpu_share(monkeypatch, fractions):
     monkeypatch.setenv("GPU_SHARE", "0.5")
 

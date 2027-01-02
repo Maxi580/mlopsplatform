@@ -1,4 +1,3 @@
-from dataclasses import asdict
 from datetime import UTC, datetime
 
 from sqlalchemy import (
@@ -15,12 +14,10 @@ from sqlalchemy import (
     update,
 )
 
-from mlp_api.auth.session import issue_step_token
-from mlp_api.finetuning.pipelines.compiler import Resume, compile_pipeline
 from mlp_api.finetuning.pipelines.kubeflow import Kubeflow
 from mlp_api.finetuning.pipelines.mlflow_run import delete_pipeline_request
+from mlp_api.gpu.queue import leave_gpu_queue, queue_positions
 from mlp_core import config
-from mlp_core.gpu_share import pipeline_gpu_shares
 from mlp_core.pipeline_request.schema import PipelineRequest
 from mlp_core.tables import metadata
 
@@ -47,41 +44,6 @@ pipeline = Table(
 unfinished = pipeline.c.status.not_in(config.FINISHED_STATUSES)
 
 
-def submit_pipeline(
-    state,
-    request: PipelineRequest,
-    secrets: dict[str, str],
-    fetched: list[str],
-    resumed_from: int | None = None,
-    resume: Resume | None = None,
-) -> int:
-    """The new Pipeline's ID, once its Kubeflow run is submitted; RuntimeError if that failed."""
-    # 1. The Pipeline, whose ID names its Secret and its step token.
-    engine, kubeflow = state.engine, state.kubeflow
-    pipeline_id = create_pipeline(
-        engine,
-        request.name,
-        request.model_dump(mode="json"),
-        resumed_from=resumed_from,
-        resume=resume and asdict(resume),
-    )
-
-    # 2. The Secret and the run; a failure leaves the Secret to the reconciler.
-    try:
-        if request.distill or request.sweep:
-            secrets = {**secrets, "step_token": issue_step_token(state.jwt_secret, pipeline_id)}
-        kubeflow.create_secret(pipeline_secret_name(pipeline_id), secrets)
-        settings = state.settings
-        spec = compile_pipeline(pipeline_id, request, fetched, kubeflow.steps, settings, resume)
-        run_id = kubeflow.submit_run(f"{request.name}-{pipeline_id}", spec)
-    except Exception as error:
-        failure = f"Kubeflow did not start Pipeline {pipeline_id}: {error}"
-        set_pipeline(engine, pipeline_id, status="failed", failure=failure)
-        raise RuntimeError(failure) from None
-    set_pipeline(engine, pipeline_id, kubeflow_run_id=run_id)
-    return pipeline_id
-
-
 def create_pipeline(engine: Engine, name: str, request: dict, **values) -> int:
     with engine.begin() as connection:
         return connection.execute(
@@ -97,13 +59,17 @@ def create_pipeline(engine: Engine, name: str, request: dict, **values) -> int:
 
 
 def cancel_pipeline(engine: Engine, kubeflow: Kubeflow, pipeline_id: int) -> None:
-    """Stops the run and deletes the Secret; LookupError if unknown, ValueError if it can't."""
+    """Stops the run or leaves the line, and deletes the Secret; LookupError if unknown,
+    ValueError if it can't."""
     row = find_pipeline(engine, pipeline_id)
     if row.status in config.FINISHED_STATUSES:
         raise ValueError(f"Pipeline {pipeline_id} already {row.status}")
-    if row.kubeflow_run_id is None:
+    if row.kubeflow_run_id is not None:
+        kubeflow.terminate_run(row.kubeflow_run_id)
+    elif row.status == config.WAITING_FOR_GPU:
+        leave_gpu_queue(engine, pipeline_id)
+    else:
         raise ValueError(f"Pipeline {pipeline_id} is still being submitted; try again")
-    kubeflow.terminate_run(row.kubeflow_run_id)
     kubeflow.delete_secret(pipeline_secret_name(pipeline_id))
     set_pipeline(engine, pipeline_id, status="cancelled")
 
@@ -127,13 +93,14 @@ def list_pipelines(engine: Engine) -> list[dict]:
     """Every Pipeline, newest first, with its enabled Stages and links."""
     with engine.connect() as connection:
         rows = connection.execute(select(pipeline).order_by(pipeline.c.id.desc())).all()
-    return [pipeline_summary(row) for row in rows]
+    positions = queue_positions(engine)
+    return [pipeline_summary(row, positions) for row in rows]
 
 
 def get_pipeline(engine: Engine, pipeline_id: int) -> dict:
     """The Pipeline as listed, plus its resolved request; LookupError if unknown."""
     row = find_pipeline(engine, pipeline_id)
-    return {**pipeline_summary(row), "request": row.request}
+    return {**pipeline_summary(row, queue_positions(engine)), "request": row.request}
 
 
 def mlflow_run_urls(engine: Engine) -> dict[str, str]:
@@ -145,7 +112,7 @@ def mlflow_run_urls(engine: Engine) -> dict[str, str]:
         return {str(id): url for id, url in connection.execute(query)}
 
 
-def pipeline_summary(row) -> dict:
+def pipeline_summary(row, positions: dict[int, int]) -> dict:
     return {
         "id": row.id,
         "name": row.name,
@@ -153,7 +120,8 @@ def pipeline_summary(row) -> dict:
         "status": row.status,
         "failure": row.failure,
         "stages": [stage for stage in config.STAGES if row.request.get(stage)],
-        "gpu_shares": pipeline_gpu_shares(row.request),
+        # Its place in line for the GPU while it waits, 1 being next.
+        "position": positions.get(row.id),
         "created_at": row.created_at.isoformat(),
         "kubeflow_run_url": row.kubeflow_run_id and kubeflow_run_url(row.kubeflow_run_id),
         "mlflow_run_url": row.mlflow_run_url,
@@ -166,12 +134,13 @@ def kubeflow_run_url(run_id: str) -> str:
     return config.KUBEFLOW_RUN_URL.format(run_id=run_id)
 
 
-# Submission happens inside a request, so after a restart no unsubmitted Pipeline is in flight.
+# A Pipeline is `pending` without a run only inside its submit request, which a restart ended; one
+# waiting for the GPU is `waiting for GPU`.
 def fail_unsubmitted_pipelines(engine: Engine) -> None:
     with engine.begin() as connection:
         connection.execute(
             update(pipeline)
-            .where(pipeline.c.kubeflow_run_id.is_(None), unfinished)
+            .where(pipeline.c.kubeflow_run_id.is_(None), pipeline.c.status == "pending")
             .values(status="failed", failure=config.UNSUBMITTED_FAILURE)
         )
 

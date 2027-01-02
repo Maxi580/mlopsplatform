@@ -568,6 +568,7 @@ span.pipeline-name {
   color: var(--info);
 }
 
+.status-paused,
 .status-waiting-for-GPU {
   background: var(--warning-soft);
   color: var(--warning);

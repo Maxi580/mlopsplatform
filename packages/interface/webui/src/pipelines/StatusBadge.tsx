@@ -1,6 +1,7 @@
 import {
   Ban,
   CircleCheck,
+  CirclePause,
   CircleStop,
   CircleX,
   Clock,
@@ -12,6 +13,7 @@ const ICONS: Record<string, typeof Clock> = {
   pending: Clock,
   running: LoaderCircle,
   "waiting for GPU": Hourglass,
+  paused: CirclePause,
   succeeded: CircleCheck,
   failed: CircleX,
   cancelled: Ban,

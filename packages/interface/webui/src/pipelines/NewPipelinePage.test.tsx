@@ -83,7 +83,7 @@ test("validation errors appear next to their fields", async () => {
   expect(screen.getByRole("heading", { name: "New Pipeline" })).toBeInTheDocument();
 });
 
-test("the form shows what the request still downloads as it changes", async () => {
+test("the form shows what the request still downloads and its turn on the GPU", async () => {
   const GB = 1024 ** 3;
   fakeApi({
     "GET /api/finetuning/schema": [200, schema],
@@ -98,7 +98,8 @@ test("the form shows what the request still downloads as it changes", async () =
           downloads: [{ kind: "base_model", ref: request.finetune?.base_model, bytes, cached }],
           download_bytes: cached ? 0 : bytes,
           cached_bytes: cached ? bytes : 0,
-          gpu_shares: { finetune: 0.3, evaluate: 0.25 },
+          gpu: { pauses: ["chat", "code"], position: 2 },
+          warning: "Training likely runs out of memory.",
         },
       ];
     },
@@ -107,7 +108,9 @@ test("the form shows what the request still downloads as it changes", async () =
 
   await userEvent.type(await screen.findByLabelText(/^Base Model/), "hf:x/new");
   expect(await screen.findByText("9.4 GB to download, 0 B already cached")).toBeInTheDocument();
-  expect(screen.getByText("GPU Share: finetune 30%, evaluate 25%")).toBeInTheDocument();
+  const turn = "Place in line for the GPU: 2. Pauses chat, code while it runs";
+  expect(screen.getByText(turn)).toBeInTheDocument();
+  expect(screen.getByText("Training likely runs out of memory.")).toBeInTheDocument();
 
   await userEvent.clear(screen.getByLabelText(/^Base Model/));
   await userEvent.type(screen.getByLabelText(/^Base Model/), "hf:x/cached");

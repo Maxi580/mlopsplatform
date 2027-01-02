@@ -11,6 +11,7 @@ from mlp_core import config
 from mlp_core.endpoint_spec import ServingOptions, VllmModel, vllm_args
 from mlp_core.pipeline_request.schema import PipelineRequest, Speculate
 from mlp_stages.dataset_versions import download_dataset_version
+from mlp_stages.gpu_share import step_gpu_share
 from mlp_stages.model_versions import model_files, register_model_version
 from mlp_stages.served_model import running_vllm
 
@@ -48,10 +49,9 @@ def speculate(
 
         # 3. The verifier's hidden states for every conversation, from vLLM serving them instead
         # of answering; under its path, which the tools name in every request.
-        # vLLM holds the GPU Share, if any; the training after it has no cap yet.
-        share = os.environ.get(config.GPU_SHARE_ENV)
-        serving = ServingOptions(prefix_caching=False, gpu_memory_utilization=share)
-        args = vllm_args(serving, VllmModel(str(source)), str(source))
+        # vLLM leaves the reserve; the training after it has no cap yet.
+        serving = ServingOptions(prefix_caching=False)
+        args = vllm_args(serving, VllmModel(str(source)), str(source), step_gpu_share())
         extracted = scratch / "extracted"
         extracted.mkdir()
         with running_vllm(args + extraction_args(source, extracted)):

@@ -6,7 +6,6 @@ from google.protobuf import json_format
 from kfp import dsl, kubernetes
 
 from mlp_core import config
-from mlp_core.endpoint_spec import serving_share
 from mlp_core.pipeline_request.schema import PipelineRequest
 from mlp_core.settings import Settings
 
@@ -24,8 +23,6 @@ class StepEnvironment:
     # How the `distill` and `sweep` steps reach the API inside the cluster.
     api_url: str
     sandbox_url: str
-    # The Kueue LocalQueue every GPU step waits in.
-    gpu_queue: str
 
     @classmethod
     def from_environment(cls) -> "StepEnvironment":
@@ -37,7 +34,6 @@ class StepEnvironment:
             artifact_bucket=os.environ["MLFLOW_BUCKET"],
             api_url=os.environ["API_URL"],
             sandbox_url=os.environ["SANDBOX_URL"],
-            gpu_queue=os.environ["GPU_QUEUE"],
         )
 
     def trainer_image(self, backend: str) -> str:
@@ -175,7 +171,7 @@ def distill_step(
     kubernetes.use_secret_as_env(task, config.PIPELINE_SECRET_NAME.format(id=pipeline_id), secrets)
     task.set_env_variable("API_URL", steps.api_url)
     # Any other Teacher runs here, on a GPU.
-    use_vllm(task, steps, settings, serving_share(request.distill.serving), on_gpu=not api_url)
+    use_vllm(task, steps, settings, on_gpu=not api_url)
     return task
 
 
@@ -207,7 +203,7 @@ def sweep_step(
         request=request.model_dump_json(),
         distilled_dataset=distilled_dataset,
     )
-    use_trainer(task, steps, settings, request.gpu_share)
+    use_trainer(task, steps, settings)
     # It reports the best parameters to the API with the step token.
     task.set_env_variable("API_URL", steps.api_url)
     kubernetes.use_secret_as_env(
@@ -274,7 +270,7 @@ def finetune_steps(
             checkpoint_minutes=str(settings.checkpoint_minutes),
             resume_checkpoint=(index == finished and resume.checkpoint) or "",
         ).set_display_name(f"finetune-{phase.algorithm}")
-        use_trainer(task, steps, settings, request.gpu_share)
+        use_trainer(task, steps, settings)
         tasks.append(task)
         previous_model_version = task.outputs["model_version"]
     return tasks
@@ -282,9 +278,9 @@ def finetune_steps(
 
 # A step that trains on its GPU, offline, reading models and Datasets from the object store; `grpo`
 # and `rloo` score their completions with their rewards in the Sandbox.
-def use_trainer(task, steps: StepEnvironment, settings: Settings, share: float) -> None:
+def use_trainer(task, steps: StepEnvironment, settings: Settings) -> None:
     task.set_env_variable("HF_HUB_OFFLINE", "1")
-    use_gpu(task, steps, settings, share)
+    use_gpu(task, settings)
     use_object_store(task, steps)
     task.set_env_variable("SANDBOX_URL", steps.sandbox_url)
 
@@ -311,7 +307,7 @@ def quantize_step(
     task = quantize(
         pipeline_id=str(pipeline_id), request=request.model_dump_json(), finetuned=finetuned
     )
-    use_vllm(task, steps, settings, request.gpu_share)
+    use_vllm(task, steps, settings)
     return task
 
 
@@ -358,7 +354,7 @@ def speculate_step(
         distilled_dataset=distilled,
         dataloader_workers=str(settings.speculate_dataloader_workers),
     )
-    use_vllm(task, steps, settings, request.gpu_share)
+    use_vllm(task, steps, settings)
     return task
 
 
@@ -376,30 +372,27 @@ def evaluate_step(
         )
 
     task = evaluate(pipeline_id=str(pipeline_id), request=request.model_dump_json())
-    use_vllm(task, steps, settings, serving_share(request.evaluate.serving))
+    use_vllm(task, steps, settings)
     task.set_env_variable("SANDBOX_URL", steps.sandbox_url)
     return task
 
 
 # A step that loads models from the object store, e.g. on vLLM, offline, on its GPU if it serves a
 # model itself.
-def use_vllm(
-    task, steps: StepEnvironment, settings: Settings, share: float, on_gpu: bool = True
-) -> None:
+def use_vllm(task, steps: StepEnvironment, settings: Settings, on_gpu: bool = True) -> None:
     task.set_env_variable("HF_HUB_OFFLINE", "1")
     task.set_env_variable("HF_DATASETS_OFFLINE", "1")
     if on_gpu:
-        use_gpu(task, steps, settings, share)
+        use_gpu(task, settings)
     use_object_store(task, steps)
 
 
-# Kueue holds the step back until its GPU Share fits; whatever fits runs, the rest waits.
-def use_gpu(task, steps: StepEnvironment, settings: Settings, share: float) -> None:
+# The step asks for every slice, so Kubernetes never puts it beside another pod on the GPU, and
+# takes all memory but a small reserve.
+def use_gpu(task, settings: Settings) -> None:
     task.set_accelerator_type(config.GPU_RESOURCE)
-    task.set_accelerator_limit(settings.gpu_request(share))
-    kubernetes.add_pod_label(task, config.QUEUE_NAME_LABEL, steps.gpu_queue)
-    if settings.gpu_sharing:
-        task.set_env_variable(config.GPU_SHARE_ENV, str(share))
+    task.set_accelerator_limit(settings.gpu_request(1))
+    task.set_env_variable(config.GPU_SHARE_ENV, str(settings.gpu_max_utilization))
 
 
 def pipeline_run_spec(pipeline) -> dict:

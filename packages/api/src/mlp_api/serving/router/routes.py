@@ -2,7 +2,9 @@ import secrets
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
+from mlp_api.gpu.queue import endpoints_in
 from mlp_api.serving.endpoints.lifecycle import EndpointConflict
+from mlp_api.serving.endpoints.routes import paused_for_training
 from mlp_api.serving.router.candidates import router_candidates
 from mlp_api.serving.router.lifecycle import router_summary, save_router_settings
 from mlp_api.serving.router.settings import (
@@ -44,7 +46,7 @@ def refresh_key(request: Request) -> dict:
 @router.get(api_paths.VERIFY_ROUTER_KEY)
 def verify_router_key(request: Request, response: Response) -> dict:
     """The Router as the upstream, which Traefik puts over what the client sent; 404 while the
-    Router is off, 401 without its key."""
+    Router is off, 401 without its key, 503 while every Endpoint it chooses from is paused."""
     engine = request.app.state.engine
     if not router_settings(engine).enabled:
         raise HTTPException(404, "The Router is off; switch it on in the Serving tab")
@@ -52,6 +54,9 @@ def verify_router_key(request: Request, response: Response) -> dict:
     key = authorization.removeprefix("Bearer ") if authorization.startswith("Bearer ") else ""
     if not secrets.compare_digest(key.encode(), router_key(engine).encode()):
         raise HTTPException(401, "The Router needs its Router Key as the bearer token")
+    running = set(endpoints_in(engine, "running")) - set(config.PLATFORM_ENDPOINT_NAMES)
+    if endpoints_in(engine, "paused") and not running:
+        raise paused_for_training()
     response.headers[config.PROXY_UPSTREAM_HEADER] = config.PROXY_ROUTED
     response.headers[config.PROXY_EXPERIMENT_HEADER] = config.PROXY_UNTRACED
     return {}

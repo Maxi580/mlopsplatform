@@ -49,10 +49,6 @@ class Settings(BaseSettings):
         """The share rounded up to whole slices."""
         return round(self.gpu_slices(share) * self.gpu_slice, 6)
 
-    def gpus_of_request(self, request: int) -> float:
-        """The GPUs a `nvidia.com/gpu` request adds up to: slices of one, or whole ones."""
-        return request * self.gpu_slice if self.gpu_sharing else request
-
     def gpu_share_problem(self, share: float) -> str | None:
         """Why the GPU Share can never fit, if it can't."""
         return f"a GPU Share of {share} can never fit: it is above 1" if share > 1 else None

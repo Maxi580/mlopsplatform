@@ -456,18 +456,16 @@ SPECULATIVE_TOKENS = 3
 SERVING_MAX_NUM_SEQS = 256
 # vLLM's GPU Share if a size is unknown, as by default it takes the whole GPU.
 SERVING_GPU_MEMORY_UTILIZATION = 0.3
-# The same for the Stages that hold the Pipeline's `gpu_share`.
-GPU_SHARE = 0.5
-TRAINING_STAGES = ("sweep", "finetune", "quantize", "speculate")
-# What a GPU Share field says, by what holds the share; the published schema and the CLI show them.
+# What an Endpoint's GPU Share field says; the published schema and the CLI show it.
 VLLM_GPU_SHARE_HINT = (
     "Share of this GPU's memory to reserve, calculated from the model. Too low and it fails at "
     "start with a message; higher allows more requests at once but leaves less room for other jobs."
 )
 GPU_SHARE_LEFT_OUT_HINT = "Left out, the stored one stays."
-TRAINING_GPU_SHARE_HINT = (
-    "Share of this GPU's memory to reserve, calculated from the model. Too low and it fails with a "
-    "message when it runs out; higher leaves less room for other jobs."
+# Shown before a Pipeline is submitted.
+TRAINING_MEMORY_WARNING = (
+    "Training likely runs out of memory: it needs about {need} GiB of GPU memory, and a step may "
+    "take {available} GiB. Use a smaller model, `qlora` or a smaller Teacher."
 )
 # The config.json values vLLM takes the model's limit from, the lowest counting.
 VLLM_MAX_LENGTH_KEYS = (
@@ -484,7 +482,7 @@ VLLM_MAX_LENGTH_KEYS = (
 WEIGHTS_INDEX_FILE = "model.safetensors.index.json"
 WEIGHTS_FILE = "model.safetensors"
 ADAPTER_WEIGHTS_FILE = "adapter_model.safetensors"
-# Tells a step its GPU Share; unset while GPU sharing is off.
+# Tells a step the share of the GPU's memory it may take.
 GPU_SHARE_ENV = "GPU_SHARE"
 # Secret slot -> the environment variable of the steps that receive it. The API adds
 # `step_token` itself, for the `distill` and `sweep` steps to call the API with.
@@ -497,8 +495,6 @@ SECRET_ENV_VARS = {
 STEP_REQUEST_TIMEOUT = timedelta(minutes=5)
 # The Kubernetes resource the NVIDIA device plugin offers GPUs, or their slices, as.
 GPU_RESOURCE = "nvidia.com/gpu"
-# Kueue admits a pod or Deployment with this label once it fits the queue's quota.
-QUEUE_NAME_LABEL = "kueue.x-k8s.io/queue-name"
 # KFP's own object store keys in its namespace, which install.sh fills with the platform's keys.
 OBJECT_STORE_SECRET = "mlpipeline-minio-artifact"
 OBJECT_STORE_SECRET_ENV_VARS = {
@@ -568,6 +564,8 @@ CHECKPOINT_COMPLETE_FILE = "trainer_state.json"
 WAITING_FOR_GPU = "waiting for GPU"
 # An Endpoint in these hasn't failed or answered yet.
 ENDPOINT_STARTING_STATUSES = ("pending", WAITING_FOR_GPU)
+# In these it has a vLLM on the GPU, or one that waits for room there.
+ENDPOINT_ACTIVE_STATUSES = (*ENDPOINT_STARTING_STATUSES, "running")
 # What the cluster reports of an Endpoint in CrashLoopBackOff; never stored, it is then `failed`.
 ENDPOINT_CRASHING = "crashing"
 # The container of a Kubeflow step that runs its command.
@@ -585,12 +583,12 @@ GPU_MEMORY_FAILURES = (
     ),
     (
         re.compile(r"no available memory for the cache blocks", re.IGNORECASE),
-        "This GPU Share is too small for the model. {retry} with a larger one.",
+        "Too little GPU memory for the model. {more_memory}.",
     ),
     (
         re.compile(r"to serve at least one request", re.IGNORECASE),
-        "This GPU Share can't hold one request of `max_model_len`. {retry} with a larger one or a "
-        "lower `max_model_len`.",
+        "Too little GPU memory for one request of `max_model_len`. {more_memory}, or lower "
+        "`max_model_len`.",
     ),
     (
         re.compile(
@@ -602,16 +600,37 @@ GPU_MEMORY_FAILURES = (
     ),
     (
         re.compile(r"(?<!ran )out[ _]?of[ _]?(gpu[ _]?)?memory", re.IGNORECASE),
-        "Out of GPU memory. Raise the GPU Share, stop something else, or use a smaller model or "
-        "batch.",
+        "Out of GPU memory. {more_memory}.",
     ),
 )
+# What a user can do about them: an Endpoint shares the GPU, a Pipeline has it alone.
+ENDPOINT_MEMORY_ADVICE = {
+    "retry": "Restart",
+    "more_memory": "Restart with a larger GPU Share or use a smaller model",
+}
+PIPELINE_MEMORY_ADVICE = {
+    "retry": "Resume",
+    "more_memory": "Submit it again with a smaller or quantized model, `qlora` or a smaller batch",
+}
 NO_LOG_FAILURE = "Failed without a log left to explain why."
 RUN_DELETED_FAILURE = "Its Kubeflow run was deleted."
 UNSUBMITTED_FAILURE = "The API restarted before its Kubeflow run was submitted."
 RECONCILE_INTERVAL = timedelta(seconds=10)
-# Backstop for Secrets the reconciler missed, e.g. while the API was down.
-SECRET_MAX_AGE = timedelta(hours=48)
+# Kubeflow creates a run's workflow before it answers, which can take a while.
+KUBEFLOW_TIMEOUT = timedelta(seconds=60)
+# The Postgres advisory lock of whoever moves the GPU Queue; any number nothing else locks.
+GPU_QUEUE_LOCK = 147
+# How long a request that runs when its Endpoint is paused may still take.
+ENDPOINT_PAUSE_TIMEOUT = timedelta(seconds=60)
+# How long a starting Endpoint may hold up the paused ones behind it.
+ENDPOINT_RESTORE_TIMEOUT = timedelta(hours=1)
+ENDPOINT_RESTORE_TIMEOUT_FAILURE = "It wasn't ready within an hour. Restart it."
+# What a paused Endpoint answers, and how many seconds until it is worth asking again.
+ENDPOINT_PAUSED_MESSAGE = "This Endpoint is paused for training; try again later"
+ENDPOINT_PAUSED_RETRY_AFTER = 60
+# Backstop for Secrets the reconciler missed; longer than a Pipeline waits and runs, as its steps
+# read their Secret and its step token until the end.
+SECRET_MAX_AGE = timedelta(days=30)
 # The KFP UI's run page, behind the platform's /pipeline/ route.
 KUBEFLOW_RUN_URL = "/pipeline/#/runs/details/{run_id}"
 # The Run ID in the MLflow UI link KFP's plugin reports, e.g. `…/#/experiments/1/runs/<id>`.

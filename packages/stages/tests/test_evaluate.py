@@ -180,6 +180,7 @@ def step(monkeypatch, tmp_path, s3):
     monkeypatch.setattr(harness.subprocess, "run", fakes.harnesses)
     monkeypatch.setattr(mlflow, "MlflowClient", fakes.mlflow)
     monkeypatch.setenv("MLFLOW_RUN_ID", "run-1")
+    monkeypatch.setenv("GPU_SHARE", "0.85")
     # main() wraps stdout and stderr; monkeypatch puts the originals back.
     monkeypatch.setattr(sys, "stdout", sys.stdout)
     monkeypatch.setattr(sys, "stderr", sys.stderr)

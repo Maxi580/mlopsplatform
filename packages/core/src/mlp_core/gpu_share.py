@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 
 from mlp_core import config
-from mlp_core.endpoint_spec import ServingOptions
+from mlp_core.endpoint_spec import EndpointOptions, ServingOptions
 from mlp_core.pipeline_request.schema import PhaseConfiguration
 from mlp_core.settings import Settings
 
@@ -22,22 +22,28 @@ class ModelMemory:
 
 
 def with_gpu_share(
-    options: ServingOptions,
+    options: EndpointOptions,
     model: ModelMemory,
     gpu: Gpu | None,
     settings: Settings,
-) -> ServingOptions:
+) -> EndpointOptions:
     """The options with a GPU Share and length: the user's, else calculated, else the fixed ones."""
-    # 1. A very long model limit would often fail at startup, so it is cut; unknown, vLLM decides.
-    length = options.max_model_len
-    if length is None and model.max_length is not None:
-        length = min(model.max_length, settings.gpu_share_max_model_len)
-
-    # 2. A value the user entered wins.
     share = options.gpu_memory_utilization
     if share is None:
         share = vllm_gpu_share(model.weights_bytes, gpu, settings)
-    return options.model_copy(update={"gpu_memory_utilization": share, "max_model_len": length})
+    with_share = options.model_copy(update={"gpu_memory_utilization": share})
+    return with_served_length(with_share, model, settings)
+
+
+def with_served_length(
+    options: ServingOptions, model: ModelMemory, settings: Settings
+) -> ServingOptions:
+    """The options with a length: the user's, else the model's limit."""
+    # A very long limit would often fail at startup, so it is cut; unknown, vLLM decides.
+    length = options.max_model_len
+    if length is None and model.max_length is not None:
+        length = min(model.max_length, settings.gpu_share_max_model_len)
+    return options.model_copy(update={"max_model_len": length})
 
 
 def vllm_gpu_share(weights_bytes: int | None, gpu: Gpu | None, settings: Settings) -> float:
@@ -52,24 +58,15 @@ def vllm_gpu_share(weights_bytes: int | None, gpu: Gpu | None, settings: Setting
     return min(settings.share_in_slices(need / gpu.memory_bytes), settings.gpu_max_utilization)
 
 
-def training_gpu_share(
-    weights_bytes: int,
-    method: str | None,
-    teacher_bytes: int,
-    colocated_share: float,
-    gpu: Gpu,
-    settings: Settings,
+def training_memory_bytes(
+    weights_bytes: int, method: str | None, teacher_bytes: int, settings: Settings
 ) -> float:
-    """The GPU Share to train the weights: a Teacher's sit beside them, colocated vLLM on top."""
+    """About the GPU memory it takes to train the weights, with a Teacher's beside them."""
     factor = settings.gpu_share_training_factor
     if method == "full":
         factor = settings.gpu_share_full_training_factor
     reserve = settings.gpu_share_training_reserve_gib * config.QUANTITY_SUFFIXES["Gi"]
-    need = factor * weights_bytes + teacher_bytes + reserve
-    return min(
-        settings.share_in_slices(need / gpu.memory_bytes + colocated_share),
-        settings.gpu_max_utilization,
-    )
+    return factor * weights_bytes + teacher_bytes + reserve
 
 
 def model_length_limit(model_config: dict) -> int | None:
@@ -87,17 +84,3 @@ def colocated_vllm_share(phase: PhaseConfiguration) -> float:
         **phase.settings.model_dump(),
     }
     return settings.get("vllm_gpu_memory_utilization", 0) if settings.get("use_vllm") else 0
-
-
-def pipeline_gpu_shares(request: dict) -> dict[str, float]:
-    """Each enabled Stage of the resolved request -> the GPU Share its steps hold."""
-    shares = {}
-    distill, evaluate = request.get("distill"), request.get("evaluate")
-    if distill and not distill.get("api_url"):
-        shares["distill"] = distill["serving"]["gpu_memory_utilization"]
-    for stage in config.TRAINING_STAGES:
-        if request.get(stage):
-            shares[stage] = request["gpu_share"]
-    if evaluate:
-        shares["evaluate"] = evaluate["serving"]["gpu_memory_utilization"]
-    return shares

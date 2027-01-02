@@ -59,7 +59,7 @@ export default function Shell() {
           </a>
         </nav>
         {settings && (
-          <div className="gpu-card" title="Stages and Endpoints wait while every GPU is busy">
+          <div className="gpu-card" title="Endpoints pause while a Pipeline uses the GPU">
             <Cpu size={18} />
             <div>
               <strong>

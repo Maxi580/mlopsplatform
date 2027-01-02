@@ -60,7 +60,7 @@ def start(
     harness: HarnessOption = None,
     system_prompt: SystemPromptOption = None,
 ) -> None:
-    """Start an Endpoint serving the model; it shows `waiting for GPU` while none is free."""
+    """Start an Endpoint serving the model; it is `paused` until the GPU is free for it."""
     # 1. The serving options, their values read as YAML so numbers and booleans keep their type.
     options = {}
     for pair in option or []:

@@ -1,6 +1,6 @@
 import { Plus, Trash2, X } from "lucide-react";
 import { Fragment, type ReactNode, useState } from "react";
-import { GPU_SHARE_FIELDS, REFERENCE_PLACEHOLDERS, REWARD_TEMPLATE } from "../config";
+import { GPU_SHARE_FIELD, REFERENCE_PLACEHOLDERS, REWARD_TEMPLATE } from "../config";
 import { BenchmarkIntro, BenchmarkResults } from "../fields/AccelerationBenchmark";
 import Combobox from "../fields/Combobox";
 import type { Catalog } from "../fields/catalog";
@@ -234,7 +234,7 @@ function FieldInput({
 }) {
   if (field.kind === "choices")
     return <ChoicesInput {...{ field, value, errors, benchmarks, onChange }} />;
-  const selectsGpuShare = GPU_SHARE_FIELDS.includes(lastPart(field.name));
+  const selectsGpuShare = lastPart(field.name) === GPU_SHARE_FIELD;
   // A setting its Sweep tunes shows like one not set, saying why.
   const unsent = notSet || field.tuned;
   const unset = field.tuned

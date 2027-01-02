@@ -27,7 +27,7 @@ EndpointName = Annotated[
 
 
 class ServingOptions(BaseModel):
-    """The curated serving options; GPUs come from platform settings, never from here."""
+    """The curated serving options of an Endpoint and of the vLLM a Stage starts."""
 
     # A field's docstring is its `description` in the published schema.
     model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
@@ -38,9 +38,6 @@ class ServingOptions(BaseModel):
     """Reuses the work on prompt beginnings seen before, e.g. a shared system prompt."""
     dtype: Literal["auto", "half", "float16", "bfloat16", "float32"] | None = "auto"
     """The number format of weights and activations; `auto` takes the model's."""
-    gpu_memory_utilization: float | None = Field(
-        None, gt=0, le=1, title="GPU Share", description=VLLM_GPU_SHARE_HINT
-    )
     max_num_seqs: int | None = Field(SERVING_MAX_NUM_SEQS, gt=0)
     """Requests generated at once; more wait."""
     max_num_batched_tokens: int | None = Field(None, gt=0)
@@ -53,9 +50,17 @@ class ServingOptions(BaseModel):
     """How tool calls are read from replies; vLLM reads it from the model when left empty."""
 
 
-def serving_share(serving: ServingOptions | None) -> float:
-    """The GPU Share of a vLLM: the memory its serving options let it take, else the fixed one."""
-    share = serving.gpu_memory_utilization if serving else None
+class EndpointOptions(ServingOptions):
+    """An Endpoint's serving options: it shares the GPU, while a Stage has all of it."""
+
+    gpu_memory_utilization: float | None = Field(
+        None, gt=0, le=1, title="GPU Share", description=VLLM_GPU_SHARE_HINT
+    )
+
+
+def endpoint_gpu_share(options: EndpointOptions) -> float:
+    """The share of the GPU's memory the Endpoint's vLLM may take, else the fixed one."""
+    share = options.gpu_memory_utilization
     return SERVING_GPU_MEMORY_UTILIZATION if share is None else share
 
 
@@ -119,7 +124,7 @@ class HarnessOptions(BaseModel):
     """What one request may use."""
 
 
-class EndpointSpec(ServingOptions, HarnessOptions):
+class EndpointSpec(EndpointOptions, HarnessOptions):
     model: BaseModelReference | ModelReference
     """The Model Version or Base Model to serve."""
     speculative: Speculative | None = None
@@ -149,6 +154,7 @@ def vllm_args(
     spec: ServingOptions,
     model: VllmModel,
     served_name: str,
+    gpu_share: float,
     speculative: Speculative | None = None,
 ) -> list[str]:
     """The `vllm serve` arguments for the spec, shared by Endpoints, `evaluate` and Teachers."""
@@ -167,8 +173,8 @@ def vllm_args(
     # 2. The serving options that are set; a boolean one is switched on or off explicitly.
     not_vllm = {"model", "tool_parser", "speculative", *HarnessOptions.model_fields}
     options = spec.model_dump(exclude=not_vllm, exclude_none=True)
-    # Leaving out the flag would give vLLM all of the GPU, not the GPU Share it requests.
-    options["gpu_memory_utilization"] = serving_share(spec)
+    # Leaving out the flag would give vLLM all of the GPU's memory.
+    options["gpu_memory_utilization"] = gpu_share
     for option, value in options.items():
         flag = VLLM_FLAGS.get(option, option.replace("_", "-"))
         if isinstance(value, bool):

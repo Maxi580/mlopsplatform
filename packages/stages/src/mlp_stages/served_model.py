@@ -11,6 +11,7 @@ import httpx2 as httpx
 from mlp_core import config
 from mlp_core.endpoint_spec import ServingOptions, VllmModel, vllm_args
 from mlp_core.model_files import can_stream
+from mlp_stages.gpu_share import step_gpu_share
 from mlp_stages.model_versions import model_files, model_location, model_version_tags
 from mlp_stages.object_store import list_files, read_file
 
@@ -21,7 +22,8 @@ def served_model(
 ) -> Iterator[VllmModel]:
     """What a vLLM of its own loads, which serves it at LOCAL_VLLM_URL until the block ends."""
     loaded = vllm_model(model, scratch)
-    with running_vllm(vllm_args(options or ServingOptions(), loaded, served_name)):
+    args = vllm_args(options or ServingOptions(), loaded, served_name, step_gpu_share())
+    with running_vllm(args):
         yield loaded
 
 

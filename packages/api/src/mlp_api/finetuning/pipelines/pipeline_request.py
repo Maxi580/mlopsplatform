@@ -9,7 +9,7 @@ from mlp_api.finetuning.datasets.registry import find_dataset_version
 from mlp_api.finetuning.models.registry import pin_full_weights
 from mlp_api.finetuning.models.upload_checks import adapter_problems
 from mlp_api.finetuning.pipelines.chat_template import assistant_mask_problem
-from mlp_api.finetuning.pipelines.gpu_shares import model_behind_output, resolve_gpu_shares
+from mlp_api.finetuning.pipelines.gpu_memory import model_behind_output, pin_served_lengths
 from mlp_api.storage.hugging_face import HuggingFace, find_base_model, pin_base_model
 from mlp_api.storage.mlflow import MLflow
 from mlp_api.storage.model_versions import (
@@ -20,7 +20,6 @@ from mlp_api.storage.model_versions import (
 from mlp_api.storage.object_store import ObjectStore
 from mlp_core import config
 from mlp_core.endpoint_spec import ServingOptions
-from mlp_core.gpu_share import Gpu
 from mlp_core.pipeline_request.references import (
     dataset_reference,
     model_reference,
@@ -38,7 +37,6 @@ def validate_pipeline_request(
     model_registry: MLflow,
     object_store: ObjectStore,
     settings: Settings,
-    gpu: Gpu | None,
 ) -> tuple[PipelineRequest | None, list[dict]]:
     """The request with every Reference pinned, or None and every error with its path."""
     # 1. The schema: required values, types, no unknown fields.
@@ -161,21 +159,12 @@ def validate_pipeline_request(
         except ValueError as reason:
             errors.append(error(["evaluate", "model"], str(reason)))
 
-    # 11. Every GPU Share, calculated from the pinned models unless entered, and at most 1.
-    if not errors:
-        resolve_gpu_shares(
-            request,
-            gpu,
-            secrets.get("hf_token"),
-            hugging_face,
-            model_registry,
-            object_store,
-            settings,
-        )
-    errors += gpu_share_errors(request, settings)
-
     if errors:
         return None, errors
+
+    # 11. The longest prompt plus reply of a Teacher or evaluated model a step serves.
+    token = secrets.get("hf_token")
+    pin_served_lengths(request, token, hugging_face, model_registry, object_store, settings)
     return request, []
 
 
@@ -214,26 +203,6 @@ def backend_errors(request: PipelineRequest) -> list[dict]:
             hint = f"; use backend `{others[0]}`" if others else ""
             errors.append(error([*loc, "method"], msg + hint))
     return errors
-
-
-def gpu_share_errors(request: PipelineRequest, settings: Settings) -> list[dict]:
-    """An error for each GPU Share a step of this request holds that can never fit."""
-    # 1. The Pipeline's, empty if no step holds it or other errors stopped its calculation.
-    shares = [(["gpu_share"], request.gpu_share)]
-
-    # 2. Those of a Teacher or evaluated model served in the step.
-    distill, evaluate = request.distill, request.evaluate
-    option = ["serving", "gpu_memory_utilization"]
-    if distill and distill.serving:
-        shares.append((["distill", *option], distill.serving.gpu_memory_utilization))
-    if evaluate and evaluate.serving:
-        shares.append((["evaluate", *option], evaluate.serving.gpu_memory_utilization))
-
-    # 3. The ones that can't fit.
-    problems = [
-        (loc, settings.gpu_share_problem(share)) for loc, share in shares if share is not None
-    ]
-    return [error(loc, problem) for loc, problem in problems if problem]
 
 
 def trainer_config_errors(request: PipelineRequest) -> list[dict]:

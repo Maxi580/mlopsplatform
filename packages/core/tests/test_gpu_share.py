@@ -1,11 +1,11 @@
 import pytest
 
-from mlp_core.endpoint_spec import ServingOptions
+from mlp_core.endpoint_spec import EndpointOptions
 from mlp_core.gpu_share import (
     Gpu,
     ModelMemory,
     model_length_limit,
-    training_gpu_share,
+    training_memory_bytes,
     with_gpu_share,
 )
 from mlp_core.settings import Settings
@@ -23,7 +23,7 @@ def settings(platform_settings):
 
 def calculated(settings, weights=LLAMA_8B_BYTES, gpu=GPU_24GB, limit=None, **options):
     model = ModelMemory(weights, limit)
-    return with_gpu_share(ServingOptions(**options), model, gpu, settings)
+    return with_gpu_share(EndpointOptions(**options), model, gpu, settings)
 
 
 def test_vllm_needs_one_and_a_half_times_its_weights_and_a_reserve(settings):
@@ -95,29 +95,13 @@ def test_a_config_without_a_limit_gives_none():
 
 
 @pytest.mark.parametrize(
-    ("method", "share"),
-    [
-        # 2 × 15 GiB + 2 GiB and 6 × 15 GiB + 2 GiB, of 125 GiB.
-        ("lora", 0.3),
-        ("qlora", 0.3),
-        ("full", 0.75),
-        (None, 0.3),
-    ],
+    ("method", "gib"),
+    # 2 × 15 GiB + 2 GiB, and 6 × 15 GiB + 2 GiB.
+    [("lora", 32), ("qlora", 32), ("full", 92), (None, 32)],
 )
-def test_the_share_of_training(settings, method, share):
-    assert training_gpu_share(LLAMA_8B_BYTES, method, 0, 0, GB10, settings) == share
-
-
-def test_training_stops_at_the_recommended_maximum(settings):
-    assert training_gpu_share(LLAMA_8B_BYTES, "full", 0, 0, GPU_24GB, settings) == 0.85
+def test_the_memory_training_needs(settings, method, gib):
+    assert training_memory_bytes(LLAMA_8B_BYTES, method, 0, settings) == gib * GIB
 
 
 def test_a_teacher_counts_with_its_weights_once(settings):
-    # 32 GiB of training beside 36 GiB of Teacher weights, of 125 GiB.
-    assert training_gpu_share(LLAMA_8B_BYTES, "lora", 36 * GIB, 0, GB10, settings) == 0.55
-
-
-def test_colocated_vllm_takes_its_share_on_top_of_training(settings):
-    # 25.6% to train, beside the 30% vLLM takes out of the same share.
-    assert training_gpu_share(LLAMA_8B_BYTES, "lora", 0, 0.3, GB10, settings) == 0.6
-    assert training_gpu_share(LLAMA_8B_BYTES, "lora", 0, 0.8, GB10, settings) == 0.85
+    assert training_memory_bytes(LLAMA_8B_BYTES, "lora", 36 * GIB, settings) == 68 * GIB
