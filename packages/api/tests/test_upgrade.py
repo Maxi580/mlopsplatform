@@ -1,7 +1,7 @@
 import pytest
 
-from mlp_api.upgrade import running_work
-from mlp_api.upgrade.running_work import print_running_work, stop_running_work
+from mlp_api import running_work
+from mlp_api.running_work import print_running_work, stop_running_work
 
 from .test_endpoints import endpoints, qwen_on_the_hub, start, stop  # noqa: F401
 from .test_pipelines import finish_run, pipelines, reconcile, submit, submittable  # noqa: F401
@@ -12,8 +12,9 @@ pytestmark = pytest.mark.usefixtures("submittable", "qwen_on_the_hub")
 
 @pytest.fixture
 def upgrade_cluster(cluster, monkeypatch):
-    """The commands build their own Cluster in the API pod; here it is the fake."""
-    monkeypatch.setattr(running_work, "Cluster", lambda: cluster)
+    """The commands build their own clients in the API pod; here they are the fake."""
+    monkeypatch.setattr(running_work, "Kubeflow", lambda: cluster)
+    monkeypatch.setattr(running_work, "ModelServers", lambda: cluster)
     return cluster
 
 

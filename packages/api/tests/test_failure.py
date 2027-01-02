@@ -1,6 +1,6 @@
 import pytest
 
-from mlp_api.pipelines.failure import failure_reason
+from mlp_api.gpu.cluster import failure_reason
 from mlp_core import config
 
 FREE_MEMORY = (

@@ -6,7 +6,7 @@ import type { RegisteredModel } from "../storage/storage";
 import Combobox, { type Choice, type ChoiceGroup } from "./Combobox";
 import type { Catalog } from "./catalog";
 
-// What `GET /base-models` answers: the curated models, or the Hub's for a search.
+// What `GET /api/finetuning/base-models` answers: the curated models, or the Hub's for a search.
 type BaseModel = { name: string; reference: string; parameters: number | null; gated: boolean };
 
 type Props = {

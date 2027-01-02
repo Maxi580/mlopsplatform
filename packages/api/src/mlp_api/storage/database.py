@@ -1,4 +1,12 @@
-from sqlalchemy import MetaData
+import os
 
-# Every domain module adds its tables here; a schema change means recreating the database.
-metadata = MetaData()
+from sqlalchemy import Engine, create_engine
+
+from mlp_core.tables import metadata
+
+
+def open_database() -> Engine:
+    """Postgres, with the tables of every imported module."""
+    engine = create_engine(os.environ["DATABASE_URL"])
+    metadata.create_all(engine)
+    return engine

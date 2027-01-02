@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mlp_api.pipelines.hugging_face import HubModel
+from mlp_api.storage.hugging_face import HubModel
 from mlp_core import api_paths, config
 from mlp_core.pipeline_request.references import cache_prefix
 

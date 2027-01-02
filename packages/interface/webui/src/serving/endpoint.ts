@@ -1,7 +1,7 @@
 import type { AccelerationBenchmark } from "../fields/AccelerationBenchmark";
 import { type FormSection, pipelineForm } from "../pipelines/pipelineForm";
 
-// What `GET /endpoints` answers for each Endpoint.
+// What `GET /api/serving/endpoints` answers for each Endpoint.
 export type Endpoint = {
   name: string;
   owner: string;
@@ -63,7 +63,7 @@ export type EndpointStatsSummary = {
   time_to_first_token_p50: number | null;
 };
 
-// What `GET /endpoints/<name>/stats` answers.
+// What `GET /api/serving/endpoints/<name>/stats` answers.
 export type EndpointStats = {
   read_at: string;
   sections: { title: string; values: StatsValue[] }[];
@@ -86,9 +86,9 @@ export type Histogram = {
   count: number;
 };
 
-// What `GET /endpoints/<name>/history` answers: per Server Sample key its [unix seconds, value]
-// points, the latencies' p50, p95 and mean by their chart, and the Feedback votes summed per
-// bucket of the span, and the Judge Scores averaged per bucket.
+// What `GET /api/serving/endpoints/<name>/history` answers: per Server Sample key its [unix
+// seconds, value] points, the latencies' p50, p95 and mean by their chart, and the Feedback votes
+// summed per bucket of the span, and the Judge Scores averaged per bucket.
 export type Point = [number, number];
 export type EndpointHistory = {
   start: number;
@@ -99,8 +99,8 @@ export type EndpointHistory = {
   judge_score: Point[];
 };
 
-// A row of `GET /endpoints/<name>/requests`: one Request Trace, times in seconds, the sampling
-// settings null where the request left them unset, and its tags.
+// A row of `GET /api/serving/endpoints/<name>/requests`: one Request Trace, times in seconds, the
+// sampling settings null where the request left them unset, and its tags.
 export type RequestTrace = {
   trace_id: string;
   arrived_at: string;
@@ -127,7 +127,8 @@ export type RequestTrace = {
 };
 export type EndpointRequests = { requests: RequestTrace[]; next_page_token: string | null };
 
-// What `GET /endpoints/<name>/requests/<trace_id>` answers: the row with the full content.
+// What `GET /api/serving/endpoints/<name>/requests/<trace_id>` answers: the row with the full
+// content.
 export type Message = { role: string; content: unknown; tool_calls?: unknown[] };
 export type RequestDetail = RequestTrace & {
   messages: Message[];

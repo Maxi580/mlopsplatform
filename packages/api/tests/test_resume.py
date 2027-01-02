@@ -1,7 +1,7 @@
 import pytest
 
-from mlp_api.pipelines.cluster import KubeflowRun
-from mlp_api.pipelines.reconciler import reconcile_pipelines
+from mlp_api.finetuning.pipelines.kubeflow import KubeflowRun
+from mlp_api.finetuning.pipelines.reconciler import reconcile_pipelines
 from mlp_core import api_paths
 
 from .test_datasets import jsonl, upload

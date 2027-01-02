@@ -11,7 +11,7 @@ import type { RegisteredModel } from "../storage/storage";
 import EndpointPreview from "./EndpointPreview";
 import { type PublishedSchema, servingOptionsForm } from "./endpoint";
 
-// What `GET /judge` answers: the settings, and the Judge's status while there is one.
+// What `GET /api/serving/judge` answers: the settings, and the Judge's status while there is one.
 type Judge = {
   enabled: boolean;
   spec: Record<string, unknown> | null;

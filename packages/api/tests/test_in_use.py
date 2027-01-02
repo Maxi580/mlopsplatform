@@ -1,6 +1,6 @@
 import pytest
 
-from mlp_api.pipelines.hugging_face import HubModel
+from mlp_api.storage.hugging_face import HubModel
 from mlp_core import api_paths
 
 from .test_datasets import CHAT, jsonl, upload

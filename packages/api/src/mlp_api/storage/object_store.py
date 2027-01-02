@@ -110,6 +110,13 @@ class ObjectStore:
             yield from page.get("Contents", [])
 
 
+def set_expiry_rules() -> None:
+    """`set-expiry-rules`: install.sh's call, once the object store has its buckets."""
+    object_store = ObjectStore()
+    object_store.set_expiry(config.KUBEFLOW_BUCKET, config.KUBEFLOW_EXPIRY_DAYS)
+    object_store.set_expiry(object_store.bucket, config.PLATFORM_EXPIRY_DAYS)
+
+
 # A signature covers the host, so URLs are signed for the address the client called the API at.
 @lru_cache(maxsize=config.PUBLIC_S3_CLIENTS_KEPT)
 def public_client(address: str):

@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mlp_api.endpoints.stats_history import sample_endpoint_stats
+from mlp_api.serving.endpoints.stats_history import sample_endpoint_stats
 from mlp_core import api_paths, config
 
 from .test_endpoint_stats import IDLE, SERVED, qwen_on_the_hub, running  # noqa: F401

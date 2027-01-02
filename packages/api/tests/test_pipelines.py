@@ -3,10 +3,10 @@ from datetime import timedelta
 
 import pytest
 
-from mlp_api.pipelines.cluster import KubeflowRun
-from mlp_api.pipelines.hugging_face import HubModel
-from mlp_api.pipelines.lifecycle import create_pipeline, fail_unsubmitted_pipelines
-from mlp_api.pipelines.reconciler import reconcile_pipelines
+from mlp_api.finetuning.pipelines.kubeflow import KubeflowRun
+from mlp_api.finetuning.pipelines.lifecycle import create_pipeline, fail_unsubmitted_pipelines
+from mlp_api.finetuning.pipelines.reconciler import reconcile_pipelines
+from mlp_api.storage.hugging_face import HubModel
 from mlp_core import api_paths, config
 
 from .test_datasets import CHAT, jsonl, upload

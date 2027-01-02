@@ -5,7 +5,7 @@ from http.server import HTTPServer
 import httpx2 as httpx
 import pytest
 
-from mlp_api.gpu_usage.reporter import GpuReadingsHandler, gpu_readings
+from mlp_api.gpu.reporter import GpuReadingsHandler, gpu_readings
 from mlp_core import config
 
 MEMINFO = """\

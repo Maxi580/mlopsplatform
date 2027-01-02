@@ -50,12 +50,12 @@ const checkpoints: Checkpoint[] = [
   { pipeline_id: 7, pipeline_name: "qwen-sft", phase_index: 1, size_bytes: 3 * 2 ** 30 },
 ];
 const routes: Parameters<typeof fakeApi>[0] = {
-  "GET /checkpoints": [200, checkpoints],
-  "GET /datasets": [200, datasets],
-  "GET /models": [200, models],
-  "GET /storage": [200, storage],
-  "GET /cache": [200, modelCache],
-  "GET /settings": [200, { gpu_count: 1 }],
+  "GET /api/finetuning/checkpoints": [200, checkpoints],
+  "GET /api/finetuning/datasets": [200, datasets],
+  "GET /api/finetuning/models": [200, models],
+  "GET /api/finetuning/storage": [200, storage],
+  "GET /api/finetuning/cache": [200, modelCache],
+  "GET /api/settings": [200, { gpu_count: 1 }],
 };
 
 test("the page shows object store usage per bucket", async () => {
@@ -106,8 +106,8 @@ test("kept Checkpoints are listed with their Pipeline, Phase and size, and delet
   let current = checkpoints;
   const calls = fakeApi({
     ...routes,
-    "GET /checkpoints": () => [200, current],
-    "DELETE /checkpoints/7/1": () => {
+    "GET /api/finetuning/checkpoints": () => [200, current],
+    "DELETE /api/finetuning/checkpoints/7/1": () => {
       current = [];
       return [204, null];
     },
@@ -122,14 +122,17 @@ test("kept Checkpoints are listed with their Pipeline, Phase and size, and delet
 
   expect(await screen.findByText(`Deleted ${label}`)).toBeInTheDocument();
   expect(screen.queryByText(label)).not.toBeInTheDocument();
-  expect(calls.map((call) => call.route)).toContain("DELETE /checkpoints/7/1");
+  expect(calls.map((call) => call.route)).toContain("DELETE /api/finetuning/checkpoints/7/1");
 });
 
 test("a Dataset Version downloads from its presigned URL", async () => {
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   fakeApi({
     ...routes,
-    "GET /datasets/chat/versions/1/download": [200, { url: "https://objects.test/chat?sig=x" }],
+    "GET /api/finetuning/datasets/chat/versions/1/download": [
+      200,
+      { url: "https://objects.test/chat?sig=x" },
+    ],
   });
   renderApp("/storage");
 
@@ -145,8 +148,8 @@ test("delete asks once more, then deletes and reloads the list", async () => {
   let current = models;
   const calls = fakeApi({
     ...routes,
-    "GET /models": () => [200, current],
-    "DELETE /models/qwen-sft/versions/3": () => {
+    "GET /api/finetuning/models": () => [200, current],
+    "DELETE /api/finetuning/models/qwen-sft/versions/3": () => {
       current = [];
       return [204, null];
     },
@@ -159,12 +162,17 @@ test("delete asks once more, then deletes and reloads the list", async () => {
 
   expect(await screen.findByText("Deleted qwen-sft@3")).toBeInTheDocument();
   expect(screen.queryByText("qwen-sft@3")).not.toBeInTheDocument();
-  expect(calls.map((call) => call.route)).toContain("DELETE /models/qwen-sft/versions/3");
+  expect(calls.map((call) => call.route)).toContain(
+    "DELETE /api/finetuning/models/qwen-sft/versions/3",
+  );
 });
 
 test("a refused delete shows which Pipeline uses the version", async () => {
   const reason = "chat@1 is used by Pipeline qwen-sft (#7)";
-  fakeApi({ ...routes, "DELETE /datasets/chat/versions/1": [409, { detail: reason }] });
+  fakeApi({
+    ...routes,
+    "DELETE /api/finetuning/datasets/chat/versions/1": [409, { detail: reason }],
+  });
   renderApp("/storage");
 
   const row = (await screen.findByText("chat@1")).closest("tr")!;
@@ -193,7 +201,10 @@ test("freeing a cached Base Model a Pipeline uses shows the reason", async () =>
   const reason = "hf:Qwen/Qwen3-0.6B@abc123 is used by Pipeline qwen-sft (#7)";
   const calls = fakeApi({
     ...routes,
-    "DELETE /cache?reference=hf%3AQwen%2FQwen3-0.6B%40abc123": [409, { detail: reason }],
+    "DELETE /api/finetuning/cache?reference=hf%3AQwen%2FQwen3-0.6B%40abc123": [
+      409,
+      { detail: reason },
+    ],
   });
   renderApp("/storage");
 
@@ -205,12 +216,12 @@ test("freeing a cached Base Model a Pipeline uses shows the reason", async () =>
 
   expect(await screen.findByText(reason)).toBeInTheDocument();
   expect(calls.map((call) => call.route)).toContain(
-    "DELETE /cache?reference=hf%3AQwen%2FQwen3-0.6B%40abc123",
+    "DELETE /api/finetuning/cache?reference=hf%3AQwen%2FQwen3-0.6B%40abc123",
   );
 });
 
 test("the sidebar links the Storage page", async () => {
-  fakeApi({ ...routes, "GET /pipelines": [200, []] });
+  fakeApi({ ...routes, "GET /api/finetuning/pipelines": [200, []] });
   renderApp("/");
 
   const sidebar = screen.getByRole("complementary");
@@ -240,11 +251,11 @@ test("a model directory uploads in parts straight to the object store, then regi
   };
   const calls = fakeApi({
     ...routes,
-    "POST /models/uploads": [201, started],
+    "POST /api/finetuning/models/uploads": [201, started],
     "PUT https://objects.test/c1": [200, null],
     "PUT https://objects.test/m1": [200, null],
     "PUT https://objects.test/m2": [200, null],
-    "POST /models/uploads/abc/complete": [201, { name: "my-model", version: 1 }],
+    "POST /api/finetuning/models/uploads/abc/complete": [201, { name: "my-model", version: 1 }],
   });
   renderApp("/storage");
 
@@ -257,7 +268,7 @@ test("a model directory uploads in parts straight to the object store, then regi
   await userEvent.click(screen.getByRole("button", { name: /^upload$/i }));
 
   expect(await screen.findByText("Uploaded my-model@1")).toBeInTheDocument();
-  const start = calls.find((call) => call.route === "POST /models/uploads")!;
+  const start = calls.find((call) => call.route === "POST /api/finetuning/models/uploads")!;
   expect(start.body).toEqual({
     name: "my-model",
     files: [
@@ -277,7 +288,7 @@ test("a model directory uploads in parts straight to the object store, then regi
 
 test("a refused model upload shows the reason", async () => {
   const reason = "Rejected my-model: config.json is missing";
-  fakeApi({ ...routes, "POST /models/uploads": [422, { detail: reason }] });
+  fakeApi({ ...routes, "POST /api/finetuning/models/uploads": [422, { detail: reason }] });
   renderApp("/storage");
 
   await userEvent.type(await screen.findByLabelText("Name"), "my-model");
@@ -294,7 +305,7 @@ test("a Model Version's download lists a link per file", async () => {
     { path: "adapter_config.json", size_bytes: 300, url: "https://objects.test/a?sig=x" },
     { path: "adapter_model.safetensors", size_bytes: 2048, url: "https://objects.test/m?sig=x" },
   ];
-  fakeApi({ ...routes, "GET /models/qwen-sft/versions/3/files": [200, { files }] });
+  fakeApi({ ...routes, "GET /api/finetuning/models/qwen-sft/versions/3/files": [200, { files }] });
   renderApp("/storage");
 
   const row = (await screen.findByText("qwen-sft@3")).closest("tr")!;
@@ -317,8 +328,8 @@ test("Storage uploads Datasets and keeps older Versions behind history", async (
   ];
   const calls = fakeApi({
     ...routes,
-    "GET /datasets": () => [200, current],
-    "POST /datasets/notes/versions": () => {
+    "GET /api/finetuning/datasets": () => [200, current],
+    "POST /api/finetuning/datasets/notes/versions": () => {
       current = [
         ...current,
         { name: "notes", versions: [{ version: 1, size_bytes: 9, row_format: "text" }] },
@@ -343,5 +354,5 @@ test("Storage uploads Datasets and keeps older Versions behind history", async (
 
   expect(await screen.findByText("Uploaded notes")).toBeInTheDocument();
   expect(screen.getByText("notes@1")).toBeInTheDocument();
-  expect(calls.map((call) => call.route)).toContain("POST /datasets/notes/versions");
+  expect(calls.map((call) => call.route)).toContain("POST /api/finetuning/datasets/notes/versions");
 });

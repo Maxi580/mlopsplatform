@@ -9,10 +9,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: Object.fromEntries(
-      ["/auth", "/pipelines", "/datasets", "/schema", "/settings"].map((path) => [
-        path,
-        { target: api, changeOrigin: true, secure: false },
-      ]),
+      ["/api", "/auth"].map((path) => [path, { target: api, changeOrigin: true, secure: false }]),
     ),
   },
   test: { environment: "jsdom", globals: true, setupFiles: ["src/testSetup.ts"] },

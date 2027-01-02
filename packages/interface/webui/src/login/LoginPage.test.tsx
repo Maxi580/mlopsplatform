@@ -5,8 +5,8 @@ import { fakeApi, renderApp } from "../testApi";
 test("logging in goes to the Pipelines page", async () => {
   const calls = fakeApi({
     "POST /auth/login": [200, { token: "t" }],
-    "GET /pipelines": [200, []],
-    "GET /settings": [200, { gpu_count: 1 }],
+    "GET /api/finetuning/pipelines": [200, []],
+    "GET /api/settings": [200, { gpu_count: 1 }],
   });
   renderApp("/login");
 
@@ -29,7 +29,7 @@ test("a wrong password is shown on the login page", async () => {
 
 test("an expired session sends the user to the login page", async () => {
   const notLoggedIn: [number, unknown] = [401, { detail: "Not logged in" }];
-  fakeApi({ "GET /pipelines": notLoggedIn, "GET /settings": notLoggedIn });
+  fakeApi({ "GET /api/finetuning/pipelines": notLoggedIn, "GET /api/settings": notLoggedIn });
   renderApp("/");
 
   expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
@@ -39,14 +39,14 @@ test("an expired session sends the user to the login page", async () => {
 function platform(loggedIn = false) {
   const page: [number, unknown] = [200, []];
   const routes = {
-    "GET /pipelines": page,
-    "GET /settings": [200, { gpu_count: 1 }] as [number, unknown],
+    "GET /api/finetuning/pipelines": page,
+    "GET /api/settings": [200, { gpu_count: 1 }] as [number, unknown],
     "GET /auth/verify": [200, { name: "shared" }] as [number, unknown],
-    "GET /storage": [200, { buckets: [] }] as [number, unknown],
-    "GET /datasets": page,
-    "GET /models": page,
-    "GET /checkpoints": page,
-    "GET /cache": [200, { entries: [] }] as [number, unknown],
+    "GET /api/finetuning/storage": [200, { buckets: [] }] as [number, unknown],
+    "GET /api/finetuning/datasets": page,
+    "GET /api/finetuning/models": page,
+    "GET /api/finetuning/checkpoints": page,
+    "GET /api/finetuning/cache": page,
   };
   const guarded = Object.fromEntries(
     Object.entries(routes).map(([route, answer]) => [

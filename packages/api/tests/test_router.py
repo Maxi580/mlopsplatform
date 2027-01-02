@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from mlp_api.router.lifecycle import reconcile_router
+from mlp_api.serving.router.lifecycle import reconcile_router
 from mlp_core import api_paths, config
 
 from .conftest import INTERNAL_TOKEN

@@ -4,7 +4,7 @@ READING = {"memory_total_bytes": 128 * 2**30, "shared_with_system": True}
 
 
 def reserved(api) -> dict:
-    response = api.get(api_paths.GPU_RESERVED)
+    response = api.get(api_paths.GPU)
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -46,4 +46,4 @@ def test_nothing_is_said_if_the_cluster_cant_be_read(logged_in_api, cluster, mon
 
 
 def test_what_is_reserved_requires_login(api):
-    assert api.get(api_paths.GPU_RESERVED).status_code == 401
+    assert api.get(api_paths.GPU).status_code == 401

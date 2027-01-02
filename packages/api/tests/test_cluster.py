@@ -7,13 +7,28 @@ import pytest
 from kubernetes import client
 from kubernetes.client.exceptions import ApiException
 
-from mlp_api.pipelines.cluster import Cluster
+from mlp_api.finetuning.pipelines.kubeflow import Kubeflow
+from mlp_api.gpu.cluster import Cluster
+from mlp_api.serving.endpoints.model_servers import ModelServers
 from mlp_core import config
 
 from .conftest import FakeCluster
 
 
-def kubernetes_requests(cluster_call) -> list[tuple[str, str]]:
+def with_kubernetes(kind, request):
+    """The Cluster, Kubeflow or ModelServers whose Kubernetes client sends through `request`."""
+    cluster = kind.__new__(kind)
+    cluster.kubeflow_namespace, cluster.platform_namespace = "kubeflow", "mlp"
+    cluster.environment = FakeCluster.environment
+    cluster.gpu_reporter_port = "8020"
+    cluster.kubernetes_client = client.ApiClient(
+        client.Configuration(host="http://kubernetes.test")
+    )
+    cluster.kubernetes_client.request = request
+    return cluster
+
+
+def kubernetes_requests(kind, cluster_call) -> list[tuple[str, str]]:
     """The method and path, with its query, of each request the real Kubernetes client sends."""
     requests = []
 
@@ -22,13 +37,7 @@ def kubernetes_requests(cluster_call) -> list[tuple[str, str]]:
         requests.append((method, url.removeprefix("http://kubernetes.test") + query))
         return SimpleNamespace(status=200, data=b'{"items": []}', getheaders=lambda: {})
 
-    cluster = Cluster.__new__(Cluster)
-    cluster.namespace = "kubeflow"
-    cluster.endpoint_environment = FakeCluster.endpoint_environment
-    cluster.kubernetes_client = client.ApiClient(
-        client.Configuration(host="http://kubernetes.test")
-    )
-    cluster.kubernetes_client.request = request
+    cluster = with_kubernetes(kind, request)
     cluster_call(cluster)
     return requests
 
@@ -36,7 +45,7 @@ def kubernetes_requests(cluster_call) -> list[tuple[str, str]]:
 def test_an_endpoint_starts_with_its_deployment_service_and_route():
     manifests = {"deployment": {}, "service": {}, "route": {}}
 
-    requests = kubernetes_requests(lambda cluster: cluster.create_endpoint(manifests))
+    requests = kubernetes_requests(ModelServers, lambda cluster: cluster.create_endpoint(manifests))
 
     assert requests == [
         ("POST", "/apis/apps/v1/namespaces/mlp/deployments"),
@@ -46,7 +55,7 @@ def test_an_endpoint_starts_with_its_deployment_service_and_route():
 
 
 def test_an_endpoint_stops_by_deleting_its_deployment_service_and_route():
-    requests = kubernetes_requests(lambda cluster: cluster.delete_endpoint("chat"))
+    requests = kubernetes_requests(ModelServers, lambda cluster: cluster.delete_endpoint("chat"))
 
     assert requests == [
         ("DELETE", "/apis/apps/v1/namespaces/mlp/deployments/endpoint-chat"),
@@ -55,20 +64,14 @@ def test_an_endpoint_stops_by_deleting_its_deployment_service_and_route():
     ]
 
 
-def cluster_listing(conditions: list[dict] = ()) -> Cluster:
+def cluster_listing(conditions: list[dict] = ()) -> Kubeflow:
     """A cluster whose run has one Pending pod with the conditions."""
     pods = {"items": [{"status": {"phase": "Pending", "conditions": list(conditions)}}]}
 
     def request(method, url, **_):
         return SimpleNamespace(status=200, data=json.dumps(pods).encode(), getheaders=lambda: {})
 
-    cluster = Cluster.__new__(Cluster)
-    cluster.namespace = "kubeflow"
-    cluster.kubernetes_client = client.ApiClient(
-        client.Configuration(host="http://kubernetes.test")
-    )
-    cluster.kubernetes_client.request = request
-    return cluster
+    return with_kubernetes(Kubeflow, request)
 
 
 def pod(node: str | None, phase: str = "Running", ip: str = "10.0.0.1", limits=None) -> dict:
@@ -85,15 +88,7 @@ def cluster_with_pods(pods_by_namespace: dict[str, list[dict]]) -> Cluster:
         found = {"items": pods_by_namespace.get(namespace, [])}
         return SimpleNamespace(status=200, data=json.dumps(found).encode(), getheaders=lambda: {})
 
-    cluster = Cluster.__new__(Cluster)
-    cluster.namespace = "kubeflow"
-    cluster.endpoint_environment = FakeCluster.endpoint_environment
-    cluster.gpu_reporter_port = "8020"
-    cluster.kubernetes_client = client.ApiClient(
-        client.Configuration(host="http://kubernetes.test")
-    )
-    cluster.kubernetes_client.request = request
-    return cluster
+    return with_kubernetes(Cluster, request)
 
 
 def test_a_machines_slices_add_up_from_the_steps_and_endpoints_scheduled_on_it():
@@ -110,7 +105,7 @@ def test_a_machines_slices_add_up_from_the_steps_and_endpoints_scheduled_on_it()
 
 
 def test_only_pods_still_holding_slices_are_asked_for():
-    requests = kubernetes_requests(lambda cluster: cluster.machine_gpu_slices())
+    requests = kubernetes_requests(Cluster, lambda cluster: cluster.machine_gpu_slices())
 
     selector = "fieldSelector=status.phase%21%3DSucceeded%2Cstatus.phase%21%3DFailed"
     assert requests == [
@@ -145,7 +140,7 @@ def test_a_machine_whose_reporter_does_not_answer_is_skipped(monkeypatch):
 
 
 def test_only_running_reporters_are_read():
-    requests = kubernetes_requests(lambda cluster: cluster.machine_gpu_readings())
+    requests = kubernetes_requests(Cluster, lambda cluster: cluster.machine_gpu_readings())
 
     assert requests == [
         (
@@ -201,7 +196,7 @@ def log_answer(log: bytes | None) -> SimpleNamespace:
 
 def endpoint_cluster(
     conditions=(), containers=(), init_containers=(), logs=None, pod_created=DEPLOYMENT_CREATED
-) -> Cluster:
+) -> ModelServers:
     """The Deployment, one pod as given, and logs by (container, previous)."""
     deployment = {
         "metadata": {"creationTimestamp": DEPLOYMENT_CREATED},
@@ -223,13 +218,7 @@ def endpoint_cluster(
         found = deployment if "/deployments/" in url else {"items": [pod]}
         return SimpleNamespace(status=200, data=json.dumps(found).encode(), getheaders=lambda: {})
 
-    cluster = Cluster.__new__(Cluster)
-    cluster.endpoint_environment = FakeCluster.endpoint_environment
-    cluster.kubernetes_client = client.ApiClient(
-        client.Configuration(host="http://kubernetes.test")
-    )
-    cluster.kubernetes_client.request = request
-    return cluster
+    return with_kubernetes(ModelServers, request)
 
 
 @pytest.mark.parametrize(
@@ -318,7 +307,7 @@ def test_a_log_that_is_not_utf8_is_still_read():
     assert "crashed" in cluster.endpoint_logs("chat")
 
 
-def run_with_failed_pods(pods: list[dict], logs: dict[str, bytes]) -> Cluster:
+def run_with_failed_pods(pods: list[dict], logs: dict[str, bytes]) -> Kubeflow:
     """A cluster whose run has the Failed pods, with `main` logs by pod name."""
 
     def request(method, url, **_):
@@ -327,13 +316,7 @@ def run_with_failed_pods(pods: list[dict], logs: dict[str, bytes]) -> Cluster:
         answer = json.dumps({"items": pods}).encode()
         return SimpleNamespace(status=200, data=answer, getheaders=lambda: {})
 
-    cluster = Cluster.__new__(Cluster)
-    cluster.namespace = "kubeflow"
-    cluster.kubernetes_client = client.ApiClient(
-        client.Configuration(host="http://kubernetes.test")
-    )
-    cluster.kubernetes_client.request = request
-    return cluster
+    return with_kubernetes(Kubeflow, request)
 
 
 def failed_pod(name: str, created: str) -> dict:
@@ -362,11 +345,11 @@ def test_a_failed_run_whose_pods_or_logs_are_gone_has_no_log(pods):
 def test_a_run_kfp_cannot_read_raises_kfps_reason():
     # KFP answers 200 with an `error` in place of the run, e.g. for a relative MLflow run_url.
     unreadable = {"run_id": "r", "error": {"code": 2, "message": "invalid plugins_output"}}
-    cluster = Cluster.__new__(Cluster)
-    cluster.kubeflow = httpx.Client(
+    kubeflow = Kubeflow.__new__(Kubeflow)
+    kubeflow.kubeflow = httpx.Client(
         transport=httpx.MockTransport(lambda request: httpx.Response(200, json=unreadable)),
         base_url="http://kubeflow.test",
     )
 
     with pytest.raises(RuntimeError, match="invalid plugins_output"):
-        cluster.find_run("r")
+        kubeflow.find_run("r")

@@ -2715,13 +2715,12 @@ dependencies = [
     { name = "jsonschema" },
     { name = "kfp" },
     { name = "kfp-kubernetes" },
-    { name = "mlp-core" },
+    { name = "mlp-core", extra = ["tables"] },
     { name = "prometheus-client" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pyjwt" },
     { name = "pypdf" },
     { name = "python-multipart" },
-    { name = "sqlalchemy" },
     { name = "uvicorn" },
 ]
 
@@ -2735,13 +2734,12 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "kfp", specifier = ">=2.17.0" },
     { name = "kfp-kubernetes", specifier = ">=2.17.0" },
-    { name = "mlp-core", editable = "packages/core" },
+    { name = "mlp-core", extras = ["tables"], editable = "packages/core" },
     { name = "prometheus-client", specifier = ">=0.26.0" },
     { name = "psycopg", extras = ["binary"] },
     { name = "pyjwt" },
     { name = "pypdf", specifier = ">=7.2.0" },
     { name = "python-multipart", specifier = ">=0.0.32" },
-    { name = "sqlalchemy" },
     { name = "uvicorn" },
 ]
 
@@ -2774,8 +2772,17 @@ dependencies = [
     { name = "pydantic-settings" },
 ]
 
+[package.optional-dependencies]
+tables = [
+    { name = "sqlalchemy" },
+]
+
 [package.metadata]
-requires-dist = [{ name = "pydantic-settings" }]
+requires-dist = [
+    { name = "pydantic-settings" },
+    { name = "sqlalchemy", marker = "extra == 'tables'" },
+]
+provides-extras = ["tables"]
 
 [[package]]
 name = "mlp-proxy"

@@ -148,7 +148,11 @@ def test_each_trial_is_a_nested_run_and_the_best_parameters_are_reported(step):
     tried = sorted(run["params"]["settings.learning_rate"] for run in step.mlflow.runs)
     assert tried == [1e-5, 1e-4]
     assert step.reports == [
-        ("/pipelines/{id}/sweep", "7", {"parameters": best, "objective": pytest.approx(0.01)})
+        (
+            "/api/finetuning/pipelines/{id}/sweep",
+            "7",
+            {"parameters": best, "objective": pytest.approx(0.01)},
+        )
     ]
     assert step.mlflow.logged["best/eval_loss"] == pytest.approx(0.01)
     assert step.mlflow.logged["best/settings.learning_rate"] == 1e-5

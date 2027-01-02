@@ -70,7 +70,7 @@ def test_verify_rejects_requests_without_a_token(api):
     assert api.get(api_paths.VERIFY).status_code == 401
 
 
-@pytest.mark.parametrize("path", [api_paths.VERIFY, "/pipelines", "/docs"])
+@pytest.mark.parametrize("path", [api_paths.VERIFY, api_paths.PIPELINES, "/docs"])
 def test_expired_tokens_are_rejected(api, path):
     expired = jwt.encode({"exp": int(time.time()) - 1}, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
@@ -85,7 +85,7 @@ def test_tokens_signed_with_another_key_are_rejected(api):
     assert api.get(api_paths.VERIFY, headers=bearer(forged)).status_code == 401
 
 
-@pytest.mark.parametrize("path", ["/pipelines", "/docs", "/openapi.json"])
+@pytest.mark.parametrize("path", [api_paths.PIPELINES, "/docs", "/openapi.json"])
 def test_api_routes_require_a_token(api, path):
     assert api.get(path).status_code == 401
 

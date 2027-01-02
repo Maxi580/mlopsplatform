@@ -62,7 +62,7 @@ JobTeacher = TypeAdapter(BaseModelReference | ModelReference)
 
 
 # Clients show a field only where its trait holds, e.g. a Teacher only for an algorithm that learns
-# from one; GET /schema publishes what each trait depends on.
+# from one; GET /api/finetuning/schema publishes what each trait depends on.
 def applies_if(trait: str, **extra) -> dict:
     return {"json_schema_extra": {"applies_if": trait, **extra}}
 

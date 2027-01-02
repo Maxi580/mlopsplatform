@@ -85,9 +85,9 @@ const stats: EndpointStatsSummary = {
   time_to_first_token_p50: 0.123,
 };
 const routes: Parameters<typeof fakeApi>[0] = {
-  "GET /schema": [200, schema],
-  "GET /endpoints": [200, [chat, { ...chat, name: "old", status: "stopped" }]],
-  "GET /models": [
+  "GET /api/finetuning/schema": [200, schema],
+  "GET /api/serving/endpoints": [200, [chat, { ...chat, name: "old", status: "stopped" }]],
+  "GET /api/finetuning/models": [
     200,
     [
       { name: "qwen-sft", versions: [{ version: 2, tags: { weights: "full" } }] },
@@ -100,13 +100,16 @@ const routes: Parameters<typeof fakeApi>[0] = {
       },
     ],
   ],
-  "GET /base-models?search=": [
+  "GET /api/finetuning/base-models?search=": [
     200,
     [{ name: "Qwen/Qwen3-8B", reference: "hf:Qwen/Qwen3-8B", parameters: 8.2e9, gated: false }],
   ],
-  "GET /settings": [200, { gpu_count: 1 }],
-  "GET /judge": [200, { enabled: false, spec: null, system_prompt: "Rate it.", status: null }],
-  "GET /harnesses": [
+  "GET /api/settings": [200, { gpu_count: 1 }],
+  "GET /api/serving/judge": [
+    200,
+    { enabled: false, spec: null, system_prompt: "Rate it.", status: null },
+  ],
+  "GET /api/serving/harnesses": [
     200,
     ["weather", "json-enforcer"].map((name) => ({
       name,
@@ -174,7 +177,7 @@ test("an Endpoint's key is copied and refreshed from its row", async () => {
   const user = userEvent.setup();
   const calls = fakeApi({
     ...routes,
-    "POST /endpoints/chat/refresh-key": [200, { ...chat, key: "new-key" }],
+    "POST /api/serving/endpoints/chat/refresh-key": [200, { ...chat, key: "new-key" }],
   });
   renderApp("/serving");
 
@@ -187,22 +190,25 @@ test("an Endpoint's key is copied and refreshed from its row", async () => {
   expect(
     await screen.findByText("New Endpoint Key for chat; the old one no longer works"),
   ).toBeInTheDocument();
-  expect(calls.map((call) => call.route)).toContain("POST /endpoints/chat/refresh-key");
+  expect(calls.map((call) => call.route)).toContain("POST /api/serving/endpoints/chat/refresh-key");
 });
 
 test("an Endpoint stops from its row", async () => {
-  const calls = fakeApi({ ...routes, "POST /endpoints/chat/stop": [200, { status: "stopped" }] });
+  const calls = fakeApi({
+    ...routes,
+    "POST /api/serving/endpoints/chat/stop": [200, { status: "stopped" }],
+  });
   renderApp("/serving");
 
   const row = (await screen.findByText("chat")).closest("tr")!;
   await userEvent.click(within(row).getByRole("button", { name: /stop/i }));
 
   expect(await screen.findByText("Stopped chat")).toBeInTheDocument();
-  expect(calls.map((call) => call.route)).toContain("POST /endpoints/chat/stop");
+  expect(calls.map((call) => call.route)).toContain("POST /api/serving/endpoints/chat/stop");
 });
 
 test("a failure without a reason still says what went wrong", async () => {
-  fakeApi({ ...routes, "POST /endpoints/chat/stop": [500, null] });
+  fakeApi({ ...routes, "POST /api/serving/endpoints/chat/stop": [500, null] });
   renderApp("/serving");
 
   const row = (await screen.findByText("chat")).closest("tr")!;
@@ -215,8 +221,8 @@ test("a stopped Endpoint is deleted with its trashcan, and only a stopped one ha
   let listed = [chat, { ...chat, name: "old", status: "stopped" }];
   const calls = fakeApi({
     ...routes,
-    "GET /endpoints": () => [200, listed],
-    "DELETE /endpoints/old": () => {
+    "GET /api/serving/endpoints": () => [200, listed],
+    "DELETE /api/serving/endpoints/old": () => {
       listed = [chat];
       return [204, null];
     },
@@ -230,24 +236,24 @@ test("a stopped Endpoint is deleted with its trashcan, and only a stopped one ha
 
   expect(await screen.findByText("Deleted old")).toBeInTheDocument();
   expect(screen.queryByText("old")).not.toBeInTheDocument();
-  expect(calls.map((call) => call.route)).toContain("DELETE /endpoints/old");
+  expect(calls.map((call) => call.route)).toContain("DELETE /api/serving/endpoints/old");
 });
 
 test("a failed Endpoint says why and links the log of its pod", async () => {
   const failed = { ...chat, status: "failed", failure: "Out of GPU memory." };
-  fakeApi({ ...routes, "GET /endpoints": [200, [failed]] });
+  fakeApi({ ...routes, "GET /api/serving/endpoints": [200, [failed]] });
   renderApp("/serving");
 
   expect(await screen.findByText("Out of GPU memory.")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: /full log/i })).toHaveAttribute(
     "href",
-    "/endpoints/chat/log",
+    "/api/serving/endpoints/chat/log",
   );
 });
 
 test("a stopped Endpoint still says why it failed, but has no pod to link a log from", async () => {
   const failed = { ...chat, status: "stopped", failure: "Out of GPU memory." };
-  fakeApi({ ...routes, "GET /endpoints": [200, [failed]] });
+  fakeApi({ ...routes, "GET /api/serving/endpoints": [200, [failed]] });
   renderApp("/serving");
 
   expect(await screen.findByText("Out of GPU memory.")).toBeInTheDocument();
@@ -255,7 +261,7 @@ test("a stopped Endpoint still says why it failed, but has no pod to link a log 
 });
 
 test("an Endpoint that did not fail shows no failure or log", async () => {
-  fakeApi({ ...routes, "GET /endpoints": [200, [chat]] });
+  fakeApi({ ...routes, "GET /api/serving/endpoints": [200, [chat]] });
   renderApp("/serving");
 
   await screen.findByText("chat");
@@ -269,7 +275,7 @@ test.each([
   ["failed", ["Judge", "Profile", "Restart", "Stop"]],
   ["stopped", ["Judge", "Profile", "Restart", "Delete chat"]],
 ])("a %s Endpoint's row offers %j", async (status, actions) => {
-  fakeApi({ ...routes, "GET /endpoints": [200, [{ ...chat, status }]] });
+  fakeApi({ ...routes, "GET /api/serving/endpoints": [200, [{ ...chat, status }]] });
   renderApp("/serving");
 
   const row = (await screen.findByText("chat")).closest("tr")!;
@@ -281,7 +287,7 @@ test.each([
 test("a stopped Endpoint restarts on its stored GPU Share when none is entered", async () => {
   const calls = fakeApi({
     ...routes,
-    "POST /endpoints/old/restart": [200, { ...chat, name: "old", status: "pending" }],
+    "POST /api/serving/endpoints/old/restart": [200, { ...chat, name: "old", status: "pending" }],
   });
   renderApp("/serving");
 
@@ -294,7 +300,7 @@ test("a stopped Endpoint restarts on its stored GPU Share when none is entered",
   expect(
     await screen.findByText("Restarted old; it answers once vLLM is ready"),
   ).toBeInTheDocument();
-  const restarted = calls.find((call) => call.route === "POST /endpoints/old/restart");
+  const restarted = calls.find((call) => call.route === "POST /api/serving/endpoints/old/restart");
   expect(restarted?.body).toEqual({});
 });
 
@@ -302,8 +308,8 @@ test("a failed Endpoint restarts with a new GPU Share", async () => {
   const failed = { ...chat, status: "failed", failure: "Too small." };
   const calls = fakeApi({
     ...routes,
-    "GET /endpoints": [200, [failed]],
-    "POST /endpoints/chat/restart": [200, { ...failed, status: "pending" }],
+    "GET /api/serving/endpoints": [200, [failed]],
+    "POST /api/serving/endpoints/chat/restart": [200, { ...failed, status: "pending" }],
   });
   renderApp("/serving");
 
@@ -312,14 +318,14 @@ test("a failed Endpoint restarts with a new GPU Share", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Restart chat" }));
 
   await screen.findByText("Restarted chat; it answers once vLLM is ready");
-  const restarted = calls.find((call) => call.route === "POST /endpoints/chat/restart");
+  const restarted = calls.find((call) => call.route === "POST /api/serving/endpoints/chat/restart");
   expect(restarted?.body).toEqual({ gpu_memory_utilization: 0.95 });
 });
 
 test("a Restart that is refused says why", async () => {
   fakeApi({
     ...routes,
-    "POST /endpoints/old/restart": [422, { detail: "Can't serve Endpoint old again" }],
+    "POST /api/serving/endpoints/old/restart": [422, { detail: "Can't serve Endpoint old again" }],
   });
   renderApp("/serving");
 
@@ -335,7 +341,7 @@ const RESERVED_LINE = "Currently reserved: 35% of this GPU · Recommended max: 8
 test("a GPU Share field says what it means and how full the fullest machine is", async () => {
   fakeApi({
     ...routes,
-    "GET /gpus/reserved": [200, { reserved_percent: 35, recommended_max: 0.85 }],
+    "GET /api/gpu": [200, { reserved_percent: 35, recommended_max: 0.85 }],
   });
   renderApp("/serving");
 
@@ -347,7 +353,7 @@ test("a GPU Share field says what it means and how full the fullest machine is",
 test("the Restart field has the same line", async () => {
   fakeApi({
     ...routes,
-    "GET /gpus/reserved": [200, { reserved_percent: 35, recommended_max: 0.85 }],
+    "GET /api/gpu": [200, { reserved_percent: 35, recommended_max: 0.85 }],
   });
   renderApp("/serving");
 
@@ -362,7 +368,7 @@ test("the Restart field has the same line", async () => {
 test("the line is left out if what is reserved can't be read", async () => {
   fakeApi({
     ...routes,
-    "GET /gpus/reserved": [200, { reserved_percent: null, recommended_max: 0.85 }],
+    "GET /api/gpu": [200, { reserved_percent: null, recommended_max: 0.85 }],
   });
   renderApp("/serving");
 
@@ -403,14 +409,18 @@ test("serving options start with vLLM's defaults, each with an ⓘ and numbers w
 });
 
 test("an Endpoint starts with untouched defaults, or with the options changed", async () => {
-  const calls = fakeApi({ ...routes, "POST /endpoints": [201, { ...chat, name: "sft" }] });
+  const calls = fakeApi({
+    ...routes,
+    "POST /api/serving/endpoints": [201, { ...chat, name: "sft" }],
+  });
   renderApp("/serving");
 
   await userEvent.type(await screen.findByRole("combobox", { name: /^Model/ }), "model:qwen-sft@2");
   await userEvent.type(screen.getByLabelText(/^Endpoint name/), "sft");
   await userEvent.click(screen.getByRole("button", { name: /^start/i }));
   expect(await screen.findByText(/Started sft/)).toBeInTheDocument();
-  const sent = () => calls.filter((call) => call.route === "POST /endpoints").at(-1)!.body;
+  const sent = () =>
+    calls.filter((call) => call.route === "POST /api/serving/endpoints").at(-1)!.body;
   expect(sent()).toEqual({ model: "model:qwen-sft@2", name: "sft", ...DEFAULTS });
 
   await userEvent.type(screen.getByLabelText(/^Max Model Len/), "8192");
@@ -428,7 +438,7 @@ test("an Endpoint starts with untouched defaults, or with the options changed", 
 });
 
 test("only a Speculator trained for the model can be picked to draft for it", async () => {
-  const calls = fakeApi({ ...routes, "POST /endpoints": [201, chat] });
+  const calls = fakeApi({ ...routes, "POST /api/serving/endpoints": [201, chat] });
   renderApp("/serving");
 
   await userEvent.type(await screen.findByRole("combobox", { name: /^Model/ }), "model:qwen-sft@2");
@@ -449,7 +459,9 @@ test("only a Speculator trained for the model can be picked to draft for it", as
   await userEvent.click(screen.getByRole("button", { name: /^start/i }));
 
   await screen.findByText(/Started chat/);
-  expect(calls.find((call) => call.route === "POST /endpoints")!.body.speculative).toEqual({
+  expect(
+    calls.find((call) => call.route === "POST /api/serving/endpoints")!.body.speculative,
+  ).toEqual({
     method: "eagle3",
     model: "model:qwen-sft-speculator@1",
     num_speculative_tokens: 5,
@@ -457,14 +469,16 @@ test("only a Speculator trained for the model can be picked to draft for it", as
 });
 
 test("n-gram drafts without a Speculator", async () => {
-  const calls = fakeApi({ ...routes, "POST /endpoints": [201, chat] });
+  const calls = fakeApi({ ...routes, "POST /api/serving/endpoints": [201, chat] });
   renderApp("/serving");
 
   await userEvent.selectOptions(await screen.findByLabelText(/^Speculative decoding/), "ngram");
   await userEvent.click(screen.getByRole("button", { name: /^start/i }));
 
   await screen.findByText(/Started chat/);
-  expect(calls.find((call) => call.route === "POST /endpoints")!.body.speculative).toEqual({
+  expect(
+    calls.find((call) => call.route === "POST /api/serving/endpoints")!.body.speculative,
+  ).toEqual({
     method: "ngram",
     num_speculative_tokens: 3,
     prompt_lookup_min: 2,
@@ -496,7 +510,7 @@ test("the benchmark's results show for an FP8 KV cache and a Speculator's method
   };
   fakeApi({
     ...routes,
-    "GET /schema": [
+    "GET /api/finetuning/schema": [
       200,
       {
         ...schema,
@@ -536,7 +550,7 @@ test("the benchmark's results show for an FP8 KV cache and a Speculator's method
 test("a refused start shows why, next to the option when it names one", async () => {
   fakeApi({
     ...routes,
-    "POST /endpoints": [
+    "POST /api/serving/endpoints": [
       422,
       { detail: [{ loc: ["body", "max_model_len"], msg: "should be greater than 0" }] },
     ],
@@ -552,7 +566,10 @@ test("a refused start shows why, next to the option when it names one", async ()
 });
 
 test("a start the API refuses outright shows its reason", async () => {
-  fakeApi({ ...routes, "POST /endpoints": [502, { detail: "Kubernetes did not create it" }] });
+  fakeApi({
+    ...routes,
+    "POST /api/serving/endpoints": [502, { detail: "Kubernetes did not create it" }],
+  });
   renderApp("/serving");
 
   await userEvent.click(await screen.findByRole("button", { name: /^start/i }));
@@ -562,7 +579,7 @@ test("a start the API refuses outright shows its reason", async () => {
 
 test("a start under a taken name shows why next to the name", async () => {
   const detail = "Endpoint chat already exists; restart it or delete it first";
-  fakeApi({ ...routes, "POST /endpoints": [409, { detail }] });
+  fakeApi({ ...routes, "POST /api/serving/endpoints": [409, { detail }] });
   renderApp("/serving");
 
   await userEvent.type(await screen.findByLabelText(/^Endpoint name/), "chat");
@@ -572,7 +589,7 @@ test("a start under a taken name shows why next to the name", async () => {
 });
 
 test("an Endpoint's load and TTFT show in its row, and its name links to its stats", async () => {
-  fakeApi({ ...routes, "GET /endpoints": [200, [{ ...chat, stats }]] });
+  fakeApi({ ...routes, "GET /api/serving/endpoints": [200, [{ ...chat, stats }]] });
   renderApp("/serving");
 
   const name = await screen.findByRole("link", { name: "chat" });
@@ -590,7 +607,7 @@ test("an Endpoint's load and TTFT show in its row, and its name links to its sta
 });
 
 test("an Endpoint without stats shows dashes", async () => {
-  fakeApi({ ...routes, "GET /endpoints": [200, [{ ...chat, status: "pending" }]] });
+  fakeApi({ ...routes, "GET /api/serving/endpoints": [200, [{ ...chat, status: "pending" }]] });
   renderApp("/serving");
 
   const row = (await screen.findByText("chat")).closest("tr")!;
@@ -601,7 +618,10 @@ test("an Endpoint without stats shows dashes", async () => {
 test("tokens/s is the generated tokens between two readings", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const readings = [stats, { ...stats, generation_tokens: 1500, read_at: "2026-10-02T09:00:10Z" }];
-  fakeApi({ ...routes, "GET /endpoints": () => [200, [{ ...chat, stats: readings.shift() }]] });
+  fakeApi({
+    ...routes,
+    "GET /api/serving/endpoints": () => [200, [{ ...chat, stats: readings.shift() }]],
+  });
   renderApp("/serving");
   await screen.findByText("3 · 1");
 
@@ -614,7 +634,7 @@ test("tokens/s is the generated tokens between two readings", async () => {
 
 test("the Judge is labelled in the list, without a URL, key or buttons", async () => {
   const judge = { ...chat, name: "judge", judge: true };
-  fakeApi({ ...routes, "GET /endpoints": [200, [judge, chat]] });
+  fakeApi({ ...routes, "GET /api/serving/endpoints": [200, [judge, chat]] });
   renderApp("/serving");
 
   const row = (await screen.findByText("Judge", { selector: "strong" })).closest("tr")!;
@@ -628,7 +648,7 @@ test("the Judge is labelled in the list, without a URL, key or buttons", async (
 
 test("Save stores the Judge's model, options and system prompt, and leaves it off", async () => {
   const user = userEvent.setup();
-  const calls = fakeApi({ ...routes, "PUT /judge": [200, {}] });
+  const calls = fakeApi({ ...routes, "PUT /api/serving/judge": [200, {}] });
   renderApp("/serving");
 
   await user.type(await screen.findByRole("combobox", { name: "Judge model" }), "hf:Qwen/Qwen3-8B");
@@ -639,8 +659,10 @@ test("Save stores the Judge's model, options and system prompt, and leaves it of
   await user.type(systemPrompt, "Be strict.");
   await user.click(screen.getByRole("button", { name: "Save" }));
 
-  await waitFor(() => expect(calls.some((call) => call.route === "PUT /judge")).toBe(true));
-  const put = calls.find((call) => call.route === "PUT /judge")!;
+  await waitFor(() =>
+    expect(calls.some((call) => call.route === "PUT /api/serving/judge")).toBe(true),
+  );
+  const put = calls.find((call) => call.route === "PUT /api/serving/judge")!;
   expect(put.body).toEqual({
     enabled: false,
     spec: { model: "hf:Qwen/Qwen3-8B", ...DEFAULTS },
@@ -662,8 +684,8 @@ const JUDGE_OFF = { ...JUDGE_ON, enabled: false, status: null };
 function judgeRoutes(judge: object) {
   let stored = judge;
   return {
-    "GET /judge": (): [number, unknown] => [200, stored],
-    "PUT /judge": (body: object): [number, unknown] => {
+    "GET /api/serving/judge": (): [number, unknown] => [200, stored],
+    "PUT /api/serving/judge": (body: object): [number, unknown] => {
       stored = body;
       return [200, stored];
     },
@@ -682,7 +704,7 @@ test("the button activates the Judge at once, with the form's model and system p
 
   const on = await screen.findByRole("button", { name: "Judge is activated" });
   expect(on).toHaveClass("success");
-  expect(calls.find((call) => call.route === "PUT /judge")?.body).toEqual({
+  expect(calls.find((call) => call.route === "PUT /api/serving/judge")?.body).toEqual({
     enabled: true,
     spec: { model: "hf:Qwen/Qwen3-8B", ...DEFAULTS },
     system_prompt: "Rate it.",
@@ -697,7 +719,7 @@ test("the button deactivates the Judge at once, keeping its model", async () => 
   await user.click(await screen.findByRole("button", { name: "Judge is activated" }));
 
   expect(await screen.findByRole("button", { name: "Judge is deactivated" })).toHaveClass("danger");
-  const put = calls.find((call) => call.route === "PUT /judge")!;
+  const put = calls.find((call) => call.route === "PUT /api/serving/judge")!;
   expect(put.body).toMatchObject({ enabled: false, spec: { model: "hf:Qwen/Qwen3-8B" } });
 });
 
@@ -706,7 +728,7 @@ test("activating the Judge without a model shows the API's error, and the button
   // As FastAPI answers a failed body validation.
   const msg = "Value error, The Judge needs a `spec` naming the model it serves";
   const detail = [{ type: "value_error", loc: ["body"], msg }];
-  fakeApi({ ...routes, "PUT /judge": [422, { detail }] });
+  fakeApi({ ...routes, "PUT /api/serving/judge": [422, { detail }] });
   renderApp("/serving");
 
   await user.click(await screen.findByRole("button", { name: "Judge is deactivated" }));
@@ -723,8 +745,8 @@ test("a save the API refuses but stores otherwise shows the stored state", async
   let stored: object = JUDGE_ON;
   fakeApi({
     ...routes,
-    "GET /judge": () => [200, stored],
-    "PUT /judge": () => {
+    "GET /api/serving/judge": () => [200, stored],
+    "PUT /api/serving/judge": () => {
       stored = JUDGE_OFF;
       return [422, { detail }];
     },
@@ -741,7 +763,7 @@ test("a save the API refuses but stores otherwise shows the stored state", async
 test("the button follows judging switched on elsewhere, keeping the form's edits", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const answers = [JUDGE_OFF];
-  fakeApi({ ...routes, "GET /judge": () => [200, answers.shift() ?? JUDGE_ON] });
+  fakeApi({ ...routes, "GET /api/serving/judge": () => [200, answers.shift() ?? JUDGE_ON] });
   renderApp("/serving");
   const systemPrompt = await screen.findByRole("textbox", { name: /System prompt/ });
   fireEvent.change(systemPrompt, { target: { value: "Being edited." } });
@@ -754,7 +776,7 @@ test("the button follows judging switched on elsewhere, keeping the form's edits
 });
 
 test("the Judge's stored settings fill its form", async () => {
-  fakeApi({ ...routes, "GET /judge": [200, JUDGE_ON] });
+  fakeApi({ ...routes, "GET /api/serving/judge": [200, JUDGE_ON] });
   renderApp("/serving");
 
   expect(await screen.findByRole("button", { name: "Judge is activated" })).toBeInTheDocument();
@@ -769,8 +791,8 @@ test("an Endpoint opts in to judging from its row, and says when the Judge is st
   const judged = { ...chat, judging: { judged: true, every: 10, max_per_hour: 60 } };
   const calls = fakeApi({
     ...routes,
-    "GET /endpoints": [200, [judged]],
-    "PUT /endpoints/chat/judging": [200, judged],
+    "GET /api/serving/endpoints": [200, [judged]],
+    "PUT /api/serving/endpoints/chat/judging": [200, judged],
   });
   renderApp("/serving");
 
@@ -783,7 +805,9 @@ test("an Endpoint opts in to judging from its row, and says when the Judge is st
   await user.click(within(settings).getByRole("button", { name: "Save" }));
 
   await waitFor(() =>
-    expect(calls.find((call) => call.route === "PUT /endpoints/chat/judging")?.body).toEqual({
+    expect(
+      calls.find((call) => call.route === "PUT /api/serving/endpoints/chat/judging")?.body,
+    ).toEqual({
       judged: true,
       every: 3,
       max_per_hour: 60,
@@ -832,7 +856,7 @@ test("an Endpoint's judging settings are absent until its Judge button opens the
 test("two Endpoints' judging settings can be open at once, each with its own values", async () => {
   const user = userEvent.setup();
   const other = { ...chat, name: "other", judging: { judged: true, every: 5, max_per_hour: 7 } };
-  fakeApi({ ...routes, "GET /endpoints": [200, [chat, other]] });
+  fakeApi({ ...routes, "GET /api/serving/endpoints": [200, [chat, other]] });
   renderApp("/serving");
 
   const chatSettings = await openJudging(user, (await screen.findByText("chat")).closest("tr")!);
@@ -844,7 +868,10 @@ test("two Endpoints' judging settings can be open at once, each with its own val
 });
 
 test("the platform-managed Judge's row has no judging button", async () => {
-  fakeApi({ ...routes, "GET /endpoints": [200, [{ ...chat, name: "judge", judge: true }]] });
+  fakeApi({
+    ...routes,
+    "GET /api/serving/endpoints": [200, [{ ...chat, name: "judge", judge: true }]],
+  });
   renderApp("/serving");
 
   const row = (await screen.findByText("Judge", { selector: "strong" })).closest("tr")!;
@@ -853,7 +880,7 @@ test("the platform-managed Judge's row has no judging button", async () => {
 
 test("a successful save collapses the settings and the banner says so", async () => {
   const user = userEvent.setup();
-  fakeApi({ ...routes, "PUT /endpoints/chat/judging": [200, chat] });
+  fakeApi({ ...routes, "PUT /api/serving/endpoints/chat/judging": [200, chat] });
   renderApp("/serving");
 
   const row = (await screen.findByText("chat")).closest("tr")!;
@@ -869,8 +896,8 @@ test("reopening right after a save shows what was saved", async () => {
   let stored = chat;
   fakeApi({
     ...routes,
-    "GET /endpoints": () => [200, [stored]],
-    "PUT /endpoints/chat/judging": (judging) => {
+    "GET /api/serving/endpoints": () => [200, [stored]],
+    "PUT /api/serving/endpoints/chat/judging": (judging) => {
       stored = { ...chat, judging };
       return [200, stored];
     },
@@ -892,7 +919,7 @@ test("reopening right after a save shows what was saved", async () => {
   });
   const answer = globalThis.fetch;
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
-    if (path === "/endpoints") await held;
+    if (path === "/api/serving/endpoints") await held;
     return answer(path, init);
   });
   fireEvent.click(within(settings).getByRole("button", { name: "Save" }));
@@ -909,7 +936,10 @@ test("reopening right after a save shows what was saved", async () => {
 
 test("a failed save keeps the settings open with the edits and the banner shows the error", async () => {
   const user = userEvent.setup();
-  fakeApi({ ...routes, "PUT /endpoints/chat/judging": [409, { detail: "Can't judge chat" }] });
+  fakeApi({
+    ...routes,
+    "PUT /api/serving/endpoints/chat/judging": [409, { detail: "Can't judge chat" }],
+  });
   renderApp("/serving");
 
   const row = (await screen.findByText("chat")).closest("tr")!;
@@ -943,7 +973,7 @@ test("edits in open judging settings survive the list's refresh", async () => {
   const answers = [[chat]];
   const calls = fakeApi({
     ...routes,
-    "GET /endpoints": () => [200, answers.shift() ?? [refreshed]],
+    "GET /api/serving/endpoints": () => [200, answers.shift() ?? [refreshed]],
   });
   renderApp("/serving");
 
@@ -955,7 +985,9 @@ test("edits in open judging settings survive the list's refresh", async () => {
   await act(() => vi.advanceTimersByTimeAsync(ENDPOINT_LIST_REFRESH_MS));
 
   // The list did refresh: the button took the stored colour, the form kept its edit.
-  expect(calls.filter((call) => call.route === "GET /endpoints").length).toBeGreaterThan(1);
+  expect(
+    calls.filter((call) => call.route === "GET /api/serving/endpoints").length,
+  ).toBeGreaterThan(1);
   expect(within(row).getByRole("button", { name: "Judge" })).toHaveClass("judged");
   expect(every).toHaveValue(3);
   expect(within(settings).getByLabelText(/^Judge this Endpoint/)).not.toBeChecked();
@@ -974,31 +1006,36 @@ test("an Endpoint's row shows its GPU Share", async () => {
 test("the GPU Share and length a start would pin show before starting", async () => {
   const calls = fakeApi({
     ...routes,
-    "POST /endpoints/preview": [200, { gpu_memory_utilization: 0.95, max_model_len: 8192 }],
+    "POST /api/serving/endpoints/preview": [
+      200,
+      { gpu_memory_utilization: 0.95, max_model_len: 8192 },
+    ],
   });
   renderApp("/serving");
 
   await userEvent.type(await screen.findByRole("combobox", { name: /^Model/ }), "hf:x/y");
 
   expect(await screen.findByText("GPU Share 95%, up to 8192 tokens")).toBeInTheDocument();
-  const asked = calls.filter((call) => call.route === "POST /endpoints/preview").at(-1)!.body;
+  const asked = calls
+    .filter((call) => call.route === "POST /api/serving/endpoints/preview")
+    .at(-1)!.body;
   expect(asked).toEqual({ model: "hf:x/y", ...DEFAULTS });
 });
 
 test("a model that can't be served shows no GPU Share before starting", async () => {
   const calls = fakeApi({
     ...routes,
-    "POST /endpoints/preview": [422, { detail: "Can't serve hf:x/y" }],
+    "POST /api/serving/endpoints/preview": [422, { detail: "Can't serve hf:x/y" }],
   });
   renderApp("/serving");
 
   await screen.findByRole("combobox", { name: /^Model/ });
-  expect(calls.some((call) => call.route === "POST /endpoints/preview")).toBe(false);
+  expect(calls.some((call) => call.route === "POST /api/serving/endpoints/preview")).toBe(false);
 
   await userEvent.type(screen.getByRole("combobox", { name: /^Model/ }), "hf:x/y");
 
   await waitFor(() =>
-    expect(calls.some((call) => call.route === "POST /endpoints/preview")).toBe(true),
+    expect(calls.some((call) => call.route === "POST /api/serving/endpoints/preview")).toBe(true),
   );
   expect(screen.queryByText(/GPU Share \d+%/)).not.toBeInTheDocument();
 });
@@ -1006,7 +1043,10 @@ test("a model that can't be served shows no GPU Share before starting", async ()
 test("the GPU Share the Judge would run on shows before saving", async () => {
   fakeApi({
     ...routes,
-    "POST /endpoints/preview": [200, { gpu_memory_utilization: 0.2, max_model_len: 4096 }],
+    "POST /api/serving/endpoints/preview": [
+      200,
+      { gpu_memory_utilization: 0.2, max_model_len: 4096 },
+    ],
   });
   renderApp("/serving");
 
@@ -1017,7 +1057,10 @@ test("the GPU Share the Judge would run on shows before saving", async () => {
 
 test("an Endpoint starts with its system prompt and Harnesses in the order picked", async () => {
   const user = userEvent.setup();
-  const calls = fakeApi({ ...routes, "POST /endpoints": [201, { ...chat, name: "sft" }] });
+  const calls = fakeApi({
+    ...routes,
+    "POST /api/serving/endpoints": [201, { ...chat, name: "sft" }],
+  });
   renderApp("/serving");
 
   await user.type(await screen.findByRole("combobox", { name: /^Model/ }), "model:qwen-sft@2");
@@ -1035,7 +1078,7 @@ test("an Endpoint starts with its system prompt and Harnesses in the order picke
   await user.click(screen.getByRole("button", { name: /^start/i }));
 
   await screen.findByText(/Started sft/);
-  const sent = calls.filter((call) => call.route === "POST /endpoints").at(-1)?.body;
+  const sent = calls.filter((call) => call.route === "POST /api/serving/endpoints").at(-1)?.body;
   expect(sent).toEqual({
     model: "model:qwen-sft@2",
     name: "sft",
@@ -1055,8 +1098,8 @@ test("an Endpoint's Profile opens in its row, shows the derived facts and saves 
   };
   const calls = fakeApi({
     ...routes,
-    "GET /endpoints": [200, [profiled]],
-    "PUT /endpoints/chat/profile": [200, profiled],
+    "GET /api/serving/endpoints": [200, [profiled]],
+    "PUT /api/serving/endpoints/chat/profile": [200, profiled],
   });
   renderApp("/serving");
 
@@ -1073,7 +1116,9 @@ test("an Endpoint's Profile opens in its row, shows the derived facts and saves 
   await user.click(within(form).getByRole("button", { name: "Save" }));
 
   await waitFor(() =>
-    expect(calls.find((call) => call.route === "PUT /endpoints/chat/profile")?.body).toEqual({
+    expect(
+      calls.find((call) => call.route === "PUT /api/serving/endpoints/chat/profile")?.body,
+    ).toEqual({
       tags: ["warehouse"],
       notes: [
         { label: "Strengths", text: "Revenue" },
@@ -1103,8 +1148,8 @@ test("the Router switches on with a running Endpoint as its Decision Model and i
   let stored: object = ROUTER_OFF;
   const calls = fakeApi({
     ...routes,
-    "GET /router": () => [200, stored],
-    "PUT /router": (body: object) => {
+    "GET /api/serving/router": () => [200, stored],
+    "PUT /api/serving/router": (body: object) => {
       stored = { ...ROUTER_OFF, ...body };
       return [200, stored];
     },
@@ -1124,7 +1169,7 @@ test("the Router switches on with a running Endpoint as its Decision Model and i
   await user.click(toggle);
 
   await waitFor(() =>
-    expect(calls.find((call) => call.route === "PUT /router")?.body).toEqual({
+    expect(calls.find((call) => call.route === "PUT /api/serving/router")?.body).toEqual({
       enabled: true,
       decision_model: { endpoint: "chat" },
       prompt: "Prefer German models.",
@@ -1137,21 +1182,21 @@ test("the Router's key can be refreshed", async () => {
   const user = userEvent.setup();
   const calls = fakeApi({
     ...routes,
-    "GET /router": [200, ROUTER_OFF],
-    "POST /router/key/refresh": [200, ROUTER_OFF],
+    "GET /api/serving/router": [200, ROUTER_OFF],
+    "POST /api/serving/router/key/refresh": [200, ROUTER_OFF],
   });
   renderApp("/serving");
 
   await user.click(await screen.findByRole("button", { name: "Refresh Router Key" }));
 
   await waitFor(() =>
-    expect(calls.some((call) => call.route === "POST /router/key/refresh")).toBe(true),
+    expect(calls.some((call) => call.route === "POST /api/serving/router/key/refresh")).toBe(true),
   );
 });
 
 test("the hosted Decision Model is labelled in the list, without buttons", async () => {
   const hosted = { ...chat, name: "decision-model", decision_model: true };
-  fakeApi({ ...routes, "GET /endpoints": [200, [hosted]] });
+  fakeApi({ ...routes, "GET /api/serving/endpoints": [200, [hosted]] });
   renderApp("/serving");
 
   const row = (await screen.findByText("Decision Model", { selector: "strong" })).closest("tr")!;

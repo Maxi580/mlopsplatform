@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from mlp_api.datasets.calibration import register_calibration_dataset
+from mlp_api.finetuning.datasets.calibration import register_calibration_dataset
 from mlp_core import api_paths, config
 
 from .test_datasets import CHAT, datasets, jsonl, upload

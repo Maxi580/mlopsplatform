@@ -7,11 +7,11 @@ from fastapi.testclient import TestClient
 
 from mlp_api.app import app
 from mlp_api.auth.account import set_password
-from mlp_api.endpoints.environment import EndpointEnvironment
-from mlp_api.harnesses.runner import HarnessCodeError
-from mlp_api.models.mlflow import ModelVersion
-from mlp_api.pipelines.cluster import KubeflowRun
-from mlp_api.pipelines.compiler import StepEnvironment
+from mlp_api.finetuning.pipelines.compiler import StepEnvironment
+from mlp_api.finetuning.pipelines.kubeflow import KubeflowRun
+from mlp_api.serving.endpoints.environment import EndpointEnvironment
+from mlp_api.serving.harnesses.runner import HarnessCodeError
+from mlp_api.storage.mlflow import ModelVersion
 from mlp_core import api_paths, config
 from mlp_runner import harness_process
 
@@ -434,7 +434,8 @@ def record_request_trace(
 
 
 class FakeCluster:
-    """Records Secrets, Kubeflow runs and Endpoints; tests set run, pod and Endpoint states."""
+    """Cluster, Kubeflow and ModelServers in one: records Secrets, runs and Endpoints; tests set
+    run, pod and Endpoint states."""
 
     steps = StepEnvironment(
         gpu_image="mlp-gpu:test",
@@ -446,7 +447,7 @@ class FakeCluster:
         sandbox_url="http://sandbox.mlp.test:8090",
         gpu_queue="gpu",
     )
-    endpoint_environment = EndpointEnvironment(
+    environment = EndpointEnvironment(
         namespace="mlp",
         domain="platform.test",
         gpu_image="mlp-gpu:test",
@@ -548,8 +549,9 @@ class FakeCluster:
 
 @pytest.fixture
 def cluster(api):
-    api.app.state.cluster = FakeCluster()
-    return api.app.state.cluster
+    state, fake = api.app.state, FakeCluster()
+    state.cluster = state.kubeflow = state.model_servers = fake
+    return fake
 
 
 class FakeRunner:

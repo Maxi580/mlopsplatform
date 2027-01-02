@@ -191,7 +191,7 @@ def test_replies_are_stored_as_prompt_completion_rows_with_tool_calls_as_dicts(s
     assert berlin["tools"] == [WEATHER]
     assert italy["completion"] == [{"role": "assistant", "content": "Rome."}]
     [request] = step.api.requests
-    assert str(request.url) == "http://api.test:8000/pipelines/7/distill"
+    assert str(request.url) == "http://api.test:8000/api/finetuning/pipelines/7/distill"
     assert request.headers["authorization"] == "Bearer step-token"
     assert step.output.read_text() == "dataset:qwen-distill@1"
     assert step.mlflow.metrics == {"distill/kept": 2, "distill/dropped": 0}

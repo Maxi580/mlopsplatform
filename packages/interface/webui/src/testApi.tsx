@@ -5,8 +5,8 @@ import App from "./App";
 type Answer = [status: number, body: unknown];
 type Handler = (body: any) => Answer;
 
-/** Answers `fetch` from `routes` ("POST /pipelines" -> answer, a string as plain text) and
- * records every call. */
+/** Answers `fetch` from `routes` ("POST /api/finetuning/pipelines" -> answer, a string as plain text)
+ * and records every call. */
 export function fakeApi(routes: Record<string, Handler | Answer>) {
   const calls: { route: string; body: any }[] = [];
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {

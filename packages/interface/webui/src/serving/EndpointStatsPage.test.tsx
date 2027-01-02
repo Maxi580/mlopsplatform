@@ -85,9 +85,12 @@ const history: EndpointHistory = {
 };
 
 const routes: Record<string, [number, unknown]> = {
-  "GET /endpoints/chat/stats": [200, stats],
-  "GET /endpoints/chat/history?span=live": [200, history],
-  "GET /endpoints/chat/requests?order=time": [200, { requests: [], next_page_token: null }],
+  "GET /api/serving/endpoints/chat/stats": [200, stats],
+  "GET /api/serving/endpoints/chat/history?span=live": [200, history],
+  "GET /api/serving/endpoints/chat/requests?order=time": [
+    200,
+    { requests: [], next_page_token: null },
+  ],
 };
 
 const chart = (title: string) => screen.getByRole("heading", { name: title }).closest("figure")!;
@@ -136,7 +139,10 @@ test("the charts show the stored history, in a Requests and a Server area", asyn
 });
 
 test("the timespan picker asks for that span's history", async () => {
-  const calls = fakeApi({ ...routes, "GET /endpoints/chat/history?span=7d": [200, history] });
+  const calls = fakeApi({
+    ...routes,
+    "GET /api/serving/endpoints/chat/history?span=7d": [200, history],
+  });
   renderApp("/serving/chat");
   await screen.findByRole("heading", { name: "Running/waiting" });
   expect(screen.getByRole("button", { name: "Live" })).toHaveAttribute("aria-pressed", "true");
@@ -144,13 +150,15 @@ test("the timespan picker asks for that span's history", async () => {
   await userEvent.click(screen.getByRole("button", { name: "7d" }));
 
   expect(screen.getByRole("button", { name: "7d" })).toHaveAttribute("aria-pressed", "true");
-  expect(calls.map((call) => call.route)).toContain("GET /endpoints/chat/history?span=7d");
+  expect(calls.map((call) => call.route)).toContain(
+    "GET /api/serving/endpoints/chat/history?span=7d",
+  );
 });
 
 test("a stopped Endpoint keeps its charts and says live values need it running", async () => {
   fakeApi({
     ...routes,
-    "GET /endpoints/chat/stats": [409, { detail: "Endpoint chat is stopped" }],
+    "GET /api/serving/endpoints/chat/stats": [409, { detail: "Endpoint chat is stopped" }],
   });
   renderApp("/serving/chat");
 
@@ -164,7 +172,7 @@ test("a stopped Endpoint keeps its charts and says live values need it running",
 test("an unreachable Endpoint says why it has no live values", async () => {
   fakeApi({
     ...routes,
-    "GET /endpoints/chat/stats": [502, { detail: "Endpoint chat did not answer" }],
+    "GET /api/serving/endpoints/chat/stats": [502, { detail: "Endpoint chat did not answer" }],
   });
   renderApp("/serving/chat");
 
@@ -182,7 +190,7 @@ test("the stats page shows the running Endpoint's URL and key to copy", async ()
     spec: { model: "hf:Qwen/Qwen3-0.6B@abc" },
   } as Endpoint;
   const stopped = { ...chat, status: "stopped", url: "https://platform.test/serving/old/v1" };
-  fakeApi({ ...routes, "GET /endpoints": [200, [chat, stopped]] });
+  fakeApi({ ...routes, "GET /api/serving/endpoints": [200, [chat, stopped]] });
   renderApp("/serving/chat");
 
   const here = `${window.location.origin}/serving/0123456789abcdef0123456789abcdef/v1`;
@@ -226,7 +234,7 @@ const table = () => screen.getByRole("heading", { name: "All requests" }).closes
 test("the requests list shows every request with its source, status, timings and feedback", async () => {
   fakeApi({
     ...routes,
-    "GET /endpoints/chat/requests?order=time": [
+    "GET /api/serving/endpoints/chat/requests?order=time": [
       200,
       page([row("tr-1", { source: "chat", rating: "up", judge_score: 4 }), row("tr-2")]),
     ],
@@ -244,11 +252,14 @@ test("filters and the sort toggle ask the API again, and load more appends the n
   const user = userEvent.setup();
   const calls = fakeApi({
     ...routes,
-    "GET /endpoints/chat/requests?order=time": [200, page([row("tr-1")], "50")],
-    "GET /endpoints/chat/requests?order=time&page_token=50": [200, page([row("tr-2")])],
-    "GET /endpoints/chat/requests?source=chat&order=time": [200, page([])],
-    "GET /endpoints/chat/requests?source=chat&rating=none&order=time": [200, page([])],
-    "GET /endpoints/chat/requests?source=chat&rating=none&order=latency": [200, page([])],
+    "GET /api/serving/endpoints/chat/requests?order=time": [200, page([row("tr-1")], "50")],
+    "GET /api/serving/endpoints/chat/requests?order=time&page_token=50": [200, page([row("tr-2")])],
+    "GET /api/serving/endpoints/chat/requests?source=chat&order=time": [200, page([])],
+    "GET /api/serving/endpoints/chat/requests?source=chat&rating=none&order=time": [200, page([])],
+    "GET /api/serving/endpoints/chat/requests?source=chat&rating=none&order=latency": [
+      200,
+      page([]),
+    ],
   });
   renderApp("/serving/chat");
 
@@ -261,7 +272,7 @@ test("filters and the sort toggle ask the API again, and load more appends the n
 
   expect(await screen.findByText("No requests match.")).toBeInTheDocument();
   expect(calls.map((call) => call.route)).toContain(
-    "GET /endpoints/chat/requests?source=chat&rating=none&order=latency",
+    "GET /api/serving/endpoints/chat/requests?source=chat&rating=none&order=latency",
   );
 });
 
@@ -282,8 +293,8 @@ test("a clicked request opens a drawer with its chat, reasoning, answer and judg
   };
   fakeApi({
     ...routes,
-    "GET /endpoints/chat/requests?order=time": [200, page([row("tr-1")])],
-    "GET /endpoints/chat/requests/tr-1": [200, detail],
+    "GET /api/serving/endpoints/chat/requests?order=time": [200, page([row("tr-1")])],
+    "GET /api/serving/endpoints/chat/requests/tr-1": [200, detail],
   });
   renderApp("/serving/chat");
 
@@ -338,9 +349,9 @@ test("an Endpoint's page shows the tools it offers, how to call it, and changes 
   const lookup = { ...python, name: "lookup", description: "Looks up orders.", functions: [] };
   const calls = fakeApi({
     ...routes,
-    "GET /endpoints": [200, [chat]],
-    "GET /harnesses": [200, [python, lookup]],
-    "PUT /endpoints/chat/harnesses": [
+    "GET /api/serving/endpoints": [200, [chat]],
+    "GET /api/serving/harnesses": [200, [python, lookup]],
+    "PUT /api/serving/endpoints/chat/harnesses": [
       422,
       { detail: "Harness lookup and python both offer a tool x" },
     ],
@@ -358,7 +369,9 @@ test("an Endpoint's page shows the tools it offers, how to call it, and changes 
   await user.click(screen.getByRole("button", { name: /^Save/ }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("both offer a tool x");
-  const sent = calls.find((call) => call.route === "PUT /endpoints/chat/harnesses")?.body;
+  const sent = calls.find(
+    (call) => call.route === "PUT /api/serving/endpoints/chat/harnesses",
+  )?.body;
   expect(sent.harnesses).toEqual(["python", "lookup"]);
   expect(sent.system_prompt).toBe("Be brief.");
   expect(sent.harness_limits.model_calls).toBe(150);
@@ -389,12 +402,12 @@ test("the Documents section lists, uploads, downloads and deletes an Endpoint's 
   const user = userEvent.setup();
   const calls = fakeApi({
     ...routes,
-    "GET /endpoints/chat/documents": [200, documents],
-    "POST /endpoints/chat/documents": [
+    "GET /api/serving/endpoints/chat/documents": [200, documents],
+    "POST /api/serving/endpoints/chat/documents": [
       201,
       [{ ...documents[1], name: "scan.pdf", warnings: ["page 2 has no text; scanned?"] }],
     ],
-    "DELETE /endpoints/chat/documents/faq.md": [204, null],
+    "DELETE /api/serving/endpoints/chat/documents/faq.md": [204, null],
   });
   renderApp("/serving/chat");
 
@@ -406,7 +419,7 @@ test("the Documents section lists, uploads, downloads and deletes an Endpoint's 
   expect(within(pdf).getByText("4.0 KB")).toBeInTheDocument();
   expect(within(pdf).getByRole("link", { name: /Download/ })).toHaveAttribute(
     "href",
-    "/endpoints/chat/documents/hours.pdf",
+    "/api/serving/endpoints/chat/documents/hours.pdf",
   );
 
   const files = [new File(["%PDF"], "scan.pdf"), new File(["# Hi"], "hi.md")];
@@ -414,7 +427,9 @@ test("the Documents section lists, uploads, downloads and deletes an Endpoint's 
   expect(
     await within(section).findByText(/scan\.pdf: page 2 has no text; scanned\?/),
   ).toBeInTheDocument();
-  const sent = calls.find((call) => call.route === "POST /endpoints/chat/documents")?.body;
+  const sent = calls.find(
+    (call) => call.route === "POST /api/serving/endpoints/chat/documents",
+  )?.body;
   expect((sent as FormData).getAll("files").map((file) => (file as File).name)).toEqual([
     "scan.pdf",
     "hi.md",
@@ -422,5 +437,7 @@ test("the Documents section lists, uploads, downloads and deletes an Endpoint's 
 
   const faq = within(section).getByText("faq.md").closest("tr") as HTMLElement;
   await user.click(within(faq).getByRole("button", { name: /Delete/ }));
-  expect(calls.some((call) => call.route === "DELETE /endpoints/chat/documents/faq.md")).toBe(true);
+  expect(
+    calls.some((call) => call.route === "DELETE /api/serving/endpoints/chat/documents/faq.md"),
+  ).toBe(true);
 });

@@ -1,5 +1,5 @@
-from mlp_api.models.mlflow import ModelVersion
-from mlp_api.pipelines.lifecycle import create_pipeline
+from mlp_api.finetuning.pipelines.lifecycle import create_pipeline
+from mlp_api.storage.mlflow import ModelVersion
 from mlp_core import api_paths
 
 

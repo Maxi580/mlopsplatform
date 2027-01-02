@@ -37,7 +37,7 @@ function fakeEndpoint(parts: string[], answer: { status?: number; headers?: obje
   const calls: { url: string; init: RequestInit }[] = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     calls.push({ url, init });
-    if (url === "/endpoints") return new Response(JSON.stringify(ENDPOINTS));
+    if (url === "/api/serving/endpoints") return new Response(JSON.stringify(ENDPOINTS));
     if (url === `${ENDPOINT_PATH}/chat/completions`) {
       const encoder = new TextEncoder();
       const stream = new ReadableStream({
@@ -248,7 +248,7 @@ test("the Router is a choice while it is on, and each answer says which Endpoint
   const answering = globalThis.fetch;
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     calls.push({ url, init });
-    if (url === "/router") {
+    if (url === "/api/serving/router") {
       const router = { enabled: true, url: "https://platform.test/router/v1", key: "router-key" };
       return new Response(JSON.stringify(router));
     }

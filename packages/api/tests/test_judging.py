@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mlp_api.judge.judging import judge_once
+from mlp_api.serving.judge.judging import judge_once
 from mlp_core import api_paths, config
 
 from .conftest import CHAT_ANSWER, record_request_trace

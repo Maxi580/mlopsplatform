@@ -3,39 +3,27 @@ import threading
 from collections import defaultdict
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
-from sqlalchemy import create_engine
+from fastapi import FastAPI, Request
+from sqlalchemy import text
 
-from mlp_api import (
-    auth_routes,
-    base_models_routes,
-    checkpoints_routes,
-    datasets_routes,
-    documents_routes,
-    endpoints_routes,
-    gpu_usage_routes,
-    harnesses_routes,
-    health_routes,
-    judge_routes,
-    model_cache_routes,
-    models_routes,
-    pipelines_routes,
-    router_routes,
-    settings_routes,
-    storage_routes,
-)
+from mlp_api.auth import routes as auth
 from mlp_api.auth.session import require_login
-from mlp_api.harnesses.registry import seed_built_in_harnesses
-from mlp_api.harnesses.runner import Runner
-from mlp_api.judge.judging import judge_forever
-from mlp_api.models.mlflow import MLflow
-from mlp_api.pipelines.cluster import Cluster
-from mlp_api.pipelines.hugging_face import HuggingFace
-from mlp_api.pipelines.lifecycle import fail_unsubmitted_pipelines
-from mlp_api.pipelines.reconciler import reconcile_forever
-from mlp_api.storage.database import metadata
+from mlp_api.finetuning import routes as finetuning
+from mlp_api.finetuning.pipelines.kubeflow import Kubeflow
+from mlp_api.finetuning.pipelines.lifecycle import fail_unsubmitted_pipelines
+from mlp_api.gpu import routes as gpu
+from mlp_api.gpu.cluster import Cluster
+from mlp_api.reconciler import reconcile_forever
+from mlp_api.serving import routes as serving
+from mlp_api.serving.endpoints.model_servers import ModelServers
+from mlp_api.serving.harnesses.registry import seed_built_in_harnesses
+from mlp_api.serving.harnesses.runner import Runner
+from mlp_api.serving.judge.judging import judge_forever
+from mlp_api.storage.database import open_database
+from mlp_api.storage.hugging_face import HuggingFace
+from mlp_api.storage.mlflow import MLflow
 from mlp_api.storage.object_store import ObjectStore
-from mlp_core import config
+from mlp_core import api_paths, config
 from mlp_core.settings import Settings
 
 
@@ -59,8 +47,9 @@ async def lifespan(app: FastAPI):
     app.state.judgments = {}
     app.state.endpoint_history_trimmed_at = None
     app.state.cluster = Cluster()
-    app.state.engine = create_engine(os.environ["DATABASE_URL"])
-    metadata.create_all(app.state.engine)
+    app.state.kubeflow = Kubeflow()
+    app.state.model_servers = ModelServers()
+    app.state.engine = open_database()
     fail_unsubmitted_pipelines(app.state.engine)
     seed_built_in_harnesses(app.state.engine)
     stop = threading.Event()
@@ -73,19 +62,18 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="MLOps Platform", lifespan=lifespan)
 app.middleware("http")(require_login)
-app.include_router(auth_routes.router)
-app.include_router(base_models_routes.router)
-app.include_router(checkpoints_routes.router)
-app.include_router(datasets_routes.router)
-app.include_router(documents_routes.router)
-app.include_router(endpoints_routes.router)
-app.include_router(gpu_usage_routes.router)
-app.include_router(harnesses_routes.router)
-app.include_router(health_routes.router)
-app.include_router(judge_routes.router)
-app.include_router(router_routes.router)
-app.include_router(model_cache_routes.router)
-app.include_router(models_routes.router)
-app.include_router(pipelines_routes.router)
-app.include_router(settings_routes.router)
-app.include_router(storage_routes.router)
+for part in (finetuning, serving, gpu, auth):
+    app.include_router(part.router)
+
+
+@app.get(api_paths.HEALTH, tags=["health"])
+def health(request: Request) -> dict:
+    with request.app.state.engine.connect() as connection:
+        connection.execute(text("SELECT 1"))
+    return {"status": "ok"}
+
+
+# The platform settings, e.g. gpu_count, which the Web UI shows so users know what fits.
+@app.get(api_paths.SETTINGS, tags=["settings"])
+def platform_settings(request: Request) -> dict:
+    return request.app.state.settings.model_dump()

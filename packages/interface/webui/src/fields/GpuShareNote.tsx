@@ -1,13 +1,13 @@
 import { useApi } from "../api";
-import { GPU_RESERVED } from "../apiPaths";
+import { GPU } from "../apiPaths";
 import { formatShare } from "./numbers";
 
-// What `GET /gpus/reserved` answers.
+// What `GET /api/gpu` answers.
 type GpuReserved = { reserved_percent: number | null; recommended_max: number };
 
 /** Below a GPU Share field: what it means, and how full the fullest machine is if that's known. */
 export default function GpuShareNote({ id, hint }: { id: string; hint?: string }) {
-  const reserved = useApi<GpuReserved>(GPU_RESERVED).data;
+  const reserved = useApi<GpuReserved>(GPU).data;
   return (
     <>
       {hint && (

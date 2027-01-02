@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from mlp_api.pipelines.hugging_face import HubModel
+from mlp_api.storage.hugging_face import HubModel
 from mlp_core import api_paths, config
 
 from .test_models import models, register

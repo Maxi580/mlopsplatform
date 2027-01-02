@@ -37,7 +37,7 @@ const JSON_ENFORCER: Harness = {
 };
 
 test("the list shows each Harness's roles, tools, Endpoints and how its calls went", async () => {
-  fakeApi({ "GET /harnesses": [200, [WEATHER, JSON_ENFORCER]] });
+  fakeApi({ "GET /api/serving/harnesses": [200, [WEATHER, JSON_ENFORCER]] });
   renderApp("/harnesses");
 
   const row = (await screen.findByRole("link", { name: "weather" })).closest("tr") as HTMLElement;
@@ -62,9 +62,9 @@ test("the list shows each Harness's roles, tools, Endpoints and how its calls we
 test("a new Harness starts from the empty template, and one that doesn't load says why", async () => {
   const user = userEvent.setup();
   const calls = fakeApi({
-    "GET /harnesses": [200, []],
-    "GET /harnesses/template": [200, "from harness import tool\n"],
-    "POST /harnesses": [422, { detail: "ModuleNotFoundError: No module named 'x'" }],
+    "GET /api/serving/harnesses": [200, []],
+    "GET /api/serving/harnesses/template": [200, "from harness import tool\n"],
+    "POST /api/serving/harnesses": [422, { detail: "ModuleNotFoundError: No module named 'x'" }],
   });
   renderApp("/harnesses");
 
@@ -73,7 +73,7 @@ test("a new Harness starts from the empty template, and one that doesn't load sa
   await user.click(screen.getByRole("button", { name: /Create/ }));
 
   expect(await screen.findByText("ModuleNotFoundError: No module named 'x'")).toBeInTheDocument();
-  const posted = calls.find((call) => call.route === "POST /harnesses");
+  const posted = calls.find((call) => call.route === "POST /api/serving/harnesses");
   expect(posted?.body).toEqual({
     name: "fresh",
     description: "",
@@ -83,7 +83,10 @@ test("a new Harness starts from the empty template, and one that doesn't load sa
 
 test("the guide for an LLM is copied to the clipboard", async () => {
   const user = userEvent.setup();
-  fakeApi({ "GET /harnesses": [200, []], "GET /harnesses/guide": [200, "# Writing a Harness"] });
+  fakeApi({
+    "GET /api/serving/harnesses": [200, []],
+    "GET /api/serving/harnesses/guide": [200, "# Writing a Harness"],
+  });
   renderApp("/harnesses");
 
   await user.click(await screen.findByRole("button", { name: /Copy guide for your LLM/ }));
@@ -94,8 +97,8 @@ test("the guide for an LLM is copied to the clipboard", async () => {
 });
 
 const harnessRoutes: Parameters<typeof fakeApi>[0] = {
-  "GET /harnesses/weather": [200, WEATHER],
-  "GET /harnesses/weather/failed-calls": [
+  "GET /api/serving/harnesses/weather": [200, WEATHER],
+  "GET /api/serving/harnesses/weather/failed-calls": [
     200,
     [
       {
@@ -135,7 +138,7 @@ test("a save the Runner refuses shows the Python error in place", async () => {
   const user = userEvent.setup();
   const calls = fakeApi({
     ...harnessRoutes,
-    "PUT /harnesses/weather": [422, { detail: "SyntaxError: invalid syntax" }],
+    "PUT /api/serving/harnesses/weather": [422, { detail: "SyntaxError: invalid syntax" }],
   });
   renderApp("/harnesses/weather");
 
@@ -144,7 +147,7 @@ test("a save the Runner refuses shows the Python error in place", async () => {
   await user.click(screen.getByRole("button", { name: /Save/ }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("SyntaxError: invalid syntax");
-  const saved = calls.find((call) => call.route === "PUT /harnesses/weather")?.body;
+  const saved = calls.find((call) => call.route === "PUT /api/serving/harnesses/weather")?.body;
   expect(saved.check_mode).toBe("stream");
   expect(screen.getByRole("spinbutton", { name: "Window size (characters)" })).toBeInTheDocument();
 });

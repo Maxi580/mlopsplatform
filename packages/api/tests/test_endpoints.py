@@ -3,9 +3,9 @@ import re
 
 import pytest
 
-from mlp_api.endpoints.lifecycle import reconcile_endpoints
-from mlp_api.models.mlflow import ModelVersion
-from mlp_api.pipelines.hugging_face import HubModel
+from mlp_api.serving.endpoints.lifecycle import reconcile_endpoints
+from mlp_api.storage.hugging_face import HubModel
+from mlp_api.storage.mlflow import ModelVersion
 from mlp_core import api_paths, config
 
 from .test_model_cache import cache_entry, cached, free

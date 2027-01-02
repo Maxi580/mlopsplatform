@@ -4,13 +4,13 @@ import json
 import pytest
 from sqlalchemy import create_engine
 
-from mlp_api.datasets.registry import delete_dataset_version, upload_dataset_version
-from mlp_api.pipelines.hugging_face import HubModel
-from mlp_api.pipelines.pipeline_request import validate_pipeline_request
-from mlp_api.storage.database import metadata
+from mlp_api.finetuning.datasets.registry import delete_dataset_version, upload_dataset_version
+from mlp_api.finetuning.pipelines.pipeline_request import validate_pipeline_request
+from mlp_api.storage.hugging_face import HubModel
 from mlp_core import config
 from mlp_core.pipeline_request.schema import Phase
 from mlp_core.settings import Settings
+from mlp_core.tables import metadata
 
 from .conftest import FakeHuggingFace, FakeModelRegistry, FakeObjectStore
 from .test_models import register

@@ -1,5 +1,5 @@
-// What `GET /datasets`, `GET /models`, `GET /storage`, `GET /cache`,
-// `GET /checkpoints` and the model upload routes answer.
+// What `GET /api/finetuning/datasets`, `GET /api/finetuning/models`, `GET /api/finetuning/storage`,
+// `GET /api/finetuning/cache`, `GET /api/finetuning/checkpoints` and the model upload routes answer.
 export type Dataset = {
   name: string;
   versions: { version: number; size_bytes: number; row_format: string }[];

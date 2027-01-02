@@ -17,7 +17,8 @@ export type HarnessOverview = {
   median_duration_ms: number | null;
 };
 
-// What `GET /harnesses` answers for each Harness; one Harness alone comes without its overview.
+// What `GET /api/serving/harnesses` answers for each Harness; one alone comes without
+// its overview.
 export type Harness = {
   name: string;
   description: string;

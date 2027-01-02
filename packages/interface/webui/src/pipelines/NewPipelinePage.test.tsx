@@ -25,11 +25,11 @@ const schema = {
 
 function api(submit: (body: unknown) => [number, unknown]) {
   return fakeApi({
-    "GET /schema": [200, schema],
-    "GET /datasets": [200, []],
-    "GET /settings": [200, { gpu_count: 1 }],
-    "GET /pipelines": [200, []],
-    "POST /pipelines": submit,
+    "GET /api/finetuning/schema": [200, schema],
+    "GET /api/finetuning/datasets": [200, []],
+    "GET /api/settings": [200, { gpu_count: 1 }],
+    "GET /api/finetuning/pipelines": [200, []],
+    "POST /api/finetuning/pipelines": submit,
   });
 }
 
@@ -49,7 +49,7 @@ test("the form submits the Pipeline Request with its Secrets", async () => {
   await userEvent.click(screen.getByRole("button", { name: /submit/i }));
 
   expect(await screen.findByText(/Submitted Pipeline 3/)).toBeInTheDocument();
-  expect(calls.find((call) => call.route === "POST /pipelines")!.body).toEqual({
+  expect(calls.find((call) => call.route === "POST /api/finetuning/pipelines")!.body).toEqual({
     request: {
       name: "qwen-sft",
       finetune: {
@@ -86,9 +86,9 @@ test("validation errors appear next to their fields", async () => {
 test("the form shows what the request still downloads as it changes", async () => {
   const GB = 1024 ** 3;
   fakeApi({
-    "GET /schema": [200, schema],
-    "GET /datasets": [200, []],
-    "POST /pipelines/validate": ({ request }) => {
+    "GET /api/finetuning/schema": [200, schema],
+    "GET /api/finetuning/datasets": [200, []],
+    "POST /api/finetuning/pipelines/validate": ({ request }) => {
       const cached = request.finetune?.base_model === "hf:x/cached";
       const bytes = cached ? 2.1 * GB : 9.4 * GB;
       return [
@@ -129,10 +129,10 @@ test("an optional Stage joins the request only once it is switched on", async ()
     },
   };
   const calls = fakeApi({
-    "GET /schema": [200, withSpeculate],
-    "GET /datasets": [200, []],
-    "GET /pipelines": [200, []],
-    "POST /pipelines": [202, { id: 5 }],
+    "GET /api/finetuning/schema": [200, withSpeculate],
+    "GET /api/finetuning/datasets": [200, []],
+    "GET /api/finetuning/pipelines": [200, []],
+    "POST /api/finetuning/pipelines": [202, { id: 5 }],
   });
   renderApp("/pipelines/new");
 
@@ -143,7 +143,7 @@ test("an optional Stage joins the request only once it is switched on", async ()
   await userEvent.click(screen.getByRole("button", { name: /submit/i }));
 
   await screen.findByText(/Submitted Pipeline 5/);
-  const submitted = calls.find((call) => call.route === "POST /pipelines")!.body;
+  const submitted = calls.find((call) => call.route === "POST /api/finetuning/pipelines")!.body;
   expect(submitted.request.speculate).toEqual({ samples: 4096 });
 });
 
@@ -185,11 +185,11 @@ test("the benchmark picker shows each benchmark's category, description and size
     },
   ];
   const calls = fakeApi({
-    "GET /schema": [200, withEvaluate],
-    "GET /benchmarks": [200, catalog],
-    "GET /datasets": [200, []],
-    "GET /pipelines": [200, []],
-    "POST /pipelines": [202, { id: 6 }],
+    "GET /api/finetuning/schema": [200, withEvaluate],
+    "GET /api/finetuning/benchmarks": [200, catalog],
+    "GET /api/finetuning/datasets": [200, []],
+    "GET /api/finetuning/pipelines": [200, []],
+    "POST /api/finetuning/pipelines": [202, { id: 6 }],
   });
   renderApp("/pipelines/new");
 
@@ -204,7 +204,7 @@ test("the benchmark picker shows each benchmark's category, description and size
   await userEvent.click(screen.getByRole("button", { name: /submit/i }));
 
   await screen.findByText(/Submitted Pipeline 6/);
-  const submitted = calls.find((call) => call.route === "POST /pipelines")!.body;
+  const submitted = calls.find((call) => call.route === "POST /api/finetuning/pipelines")!.body;
   expect(submitted.request.evaluate).toEqual({ benchmarks: ["lm_eval:gsm8k", "lm_eval:mmlu"] });
 });
 
@@ -227,10 +227,10 @@ test("a setting with a description shows it as an infobox next to the setting", 
     properties: { finetune: { type: "object", title: "Finetune", properties: { settings } } },
   };
   const calls = fakeApi({
-    "GET /schema": [200, withAssistantOnly],
-    "GET /datasets": [200, []],
-    "GET /pipelines": [200, []],
-    "POST /pipelines": [202, { id: 7 }],
+    "GET /api/finetuning/schema": [200, withAssistantOnly],
+    "GET /api/finetuning/datasets": [200, []],
+    "GET /api/finetuning/pipelines": [200, []],
+    "POST /api/finetuning/pipelines": [202, { id: 7 }],
   });
   renderApp("/pipelines/new");
 
@@ -243,7 +243,7 @@ test("a setting with a description shows it as an infobox next to the setting", 
   await userEvent.click(screen.getByRole("button", { name: /submit/i }));
 
   await screen.findByText(/Submitted Pipeline 7/);
-  const submitted = calls.find((call) => call.route === "POST /pipelines")!.body;
+  const submitted = calls.find((call) => call.route === "POST /api/finetuning/pipelines")!.body;
   expect(submitted.request.finetune.settings).toEqual({ assistant_only_loss: true });
 });
 
@@ -272,10 +272,10 @@ test("rewards are named entries with Python source, explained by an infobox", as
     },
   };
   const calls = fakeApi({
-    "GET /schema": [200, withRewards],
-    "GET /datasets": [200, []],
-    "GET /pipelines": [200, []],
-    "POST /pipelines": [202, { id: 8 }],
+    "GET /api/finetuning/schema": [200, withRewards],
+    "GET /api/finetuning/datasets": [200, []],
+    "GET /api/finetuning/pipelines": [200, []],
+    "POST /api/finetuning/pipelines": [202, { id: 8 }],
   });
   renderApp("/pipelines/new");
 
@@ -292,7 +292,7 @@ test("rewards are named entries with Python source, explained by an infobox", as
   await userEvent.click(screen.getByRole("button", { name: /submit/i }));
 
   await screen.findByText(/Submitted Pipeline 8/);
-  const submitted = calls.find((call) => call.route === "POST /pipelines")!.body;
+  const submitted = calls.find((call) => call.route === "POST /api/finetuning/pipelines")!.body;
   expect(submitted.request.finetune.rewards).toEqual({
     correct: { weight: 0.8, source: "def reward(sample, item):\n    return 1.0" },
   });
@@ -332,9 +332,9 @@ test("a Phase starts with its algorithm's defaults, and × puts a changed one ba
     },
   };
   fakeApi({
-    "GET /schema": [200, withPhase],
-    "GET /datasets": [200, []],
-    "GET /pipelines": [200, []],
+    "GET /api/finetuning/schema": [200, withPhase],
+    "GET /api/finetuning/datasets": [200, []],
+    "GET /api/finetuning/pipelines": [200, []],
   });
   renderApp("/pipelines/new");
 
@@ -373,9 +373,9 @@ test("the Teacher API key and URL show only for a Teacher at an external API", a
     },
   };
   fakeApi({
-    "GET /schema": [200, withDistill],
-    "GET /datasets": [200, []],
-    "GET /pipelines": [200, []],
+    "GET /api/finetuning/schema": [200, withDistill],
+    "GET /api/finetuning/datasets": [200, []],
+    "GET /api/finetuning/pipelines": [200, []],
   });
   renderApp("/pipelines/new");
 
@@ -417,10 +417,10 @@ test("All settings filters by name, and a custom key still reaches the request",
     },
   };
   const calls = fakeApi({
-    "GET /schema": [200, withSettings],
-    "GET /datasets": [200, []],
-    "GET /pipelines": [200, []],
-    "POST /pipelines": [202, { id: 9 }],
+    "GET /api/finetuning/schema": [200, withSettings],
+    "GET /api/finetuning/datasets": [200, []],
+    "GET /api/finetuning/pipelines": [200, []],
+    "POST /api/finetuning/pipelines": [202, { id: 9 }],
   });
   renderApp("/pipelines/new");
 
@@ -437,7 +437,7 @@ test("All settings filters by name, and a custom key still reaches the request",
   await userEvent.click(screen.getByRole("button", { name: /submit/i }));
 
   await screen.findByText(/Submitted Pipeline 9/);
-  const submitted = calls.find((call) => call.route === "POST /pipelines")!.body;
+  const submitted = calls.find((call) => call.route === "POST /api/finetuning/pipelines")!.body;
   expect(submitted.request.finetune.settings).toEqual({
     learning_rate: 0.0002,
     adam_beta1: 0.95,
@@ -475,10 +475,10 @@ test("All settings send nothing until set; a yes/no starts on Not set", async ()
     },
   };
   const calls = fakeApi({
-    "GET /schema": [200, withSettings],
-    "GET /datasets": [200, []],
-    "GET /pipelines": [200, []],
-    "POST /pipelines": [202, { id: 9 }],
+    "GET /api/finetuning/schema": [200, withSettings],
+    "GET /api/finetuning/datasets": [200, []],
+    "GET /api/finetuning/pipelines": [200, []],
+    "POST /api/finetuning/pipelines": [202, { id: 9 }],
   });
   renderApp("/pipelines/new");
 
@@ -500,7 +500,7 @@ test("All settings send nothing until set; a yes/no starts on Not set", async ()
   await userEvent.click(screen.getByRole("button", { name: /submit/i }));
 
   await screen.findByText(/Submitted Pipeline 9/);
-  const submitted = calls.find((call) => call.route === "POST /pipelines")!.body;
+  const submitted = calls.find((call) => call.route === "POST /api/finetuning/pipelines")!.body;
   expect(submitted.request.finetune).toEqual({
     settings: { learning_rate: 0.0002 },
     lora: { r: 16, use_rslora: true },
@@ -522,9 +522,9 @@ test("number fields step in their smallest place shown, from the default when em
     },
   };
   fakeApi({
-    "GET /schema": [200, withNumbers],
-    "GET /datasets": [200, []],
-    "GET /pipelines": [200, []],
+    "GET /api/finetuning/schema": [200, withNumbers],
+    "GET /api/finetuning/datasets": [200, []],
+    "GET /api/finetuning/pipelines": [200, []],
   });
   renderApp("/pipelines/new");
 
@@ -561,10 +561,10 @@ const phasesSchema = {
 
 function phaseApi(schema: object = phasesSchema) {
   return fakeApi({
-    "GET /schema": [200, schema],
-    "GET /datasets": [200, []],
-    "GET /pipelines": [200, []],
-    "POST /pipelines": [202, { id: 4 }],
+    "GET /api/finetuning/schema": [200, schema],
+    "GET /api/finetuning/datasets": [200, []],
+    "GET /api/finetuning/pipelines": [200, []],
+    "POST /api/finetuning/pipelines": [202, { id: 4 }],
   });
 }
 
@@ -590,7 +590,7 @@ test("Add Phase appends Phases, submitted in order, each saying what it continue
   ]);
   await userEvent.click(screen.getByRole("button", { name: /submit/i }));
   await screen.findByText(/Submitted Pipeline 4/);
-  const submitted = calls.find((call) => call.route === "POST /pipelines")!.body;
+  const submitted = calls.find((call) => call.route === "POST /api/finetuning/pipelines")!.body;
   expect(submitted.request.finetune.phases).toEqual([
     { algorithm: "sft" },
     { algorithm: "dpo" },
@@ -634,7 +634,7 @@ test("deleting the last Phase switches Finetune off, and its plus brings a Phase
 test("an optional section switches on with its plus and off with its trashcan", async () => {
   const optionalSettings = { anyOf: [{ $ref: "#/$defs/Settings" }, { type: "null" }] };
   fakeApi({
-    "GET /schema": [
+    "GET /api/finetuning/schema": [
       200,
       {
         type: "object",
@@ -645,8 +645,8 @@ test("an optional section switches on with its plus and off with its trashcan", 
         },
       },
     ],
-    "GET /datasets": [200, []],
-    "GET /pipelines": [200, []],
+    "GET /api/finetuning/datasets": [200, []],
+    "GET /api/finetuning/pipelines": [200, []],
   });
   renderApp("/pipelines/new");
 
@@ -696,18 +696,18 @@ const modelsSchema = {
 
 function modelsApi() {
   return fakeApi({
-    "GET /schema": [200, modelsSchema],
-    "GET /datasets": [200, []],
-    "GET /pipelines": [200, []],
-    "GET /models": [
+    "GET /api/finetuning/schema": [200, modelsSchema],
+    "GET /api/finetuning/datasets": [200, []],
+    "GET /api/finetuning/pipelines": [200, []],
+    "GET /api/finetuning/models": [
       200,
       [{ name: "qwen-sft", versions: [{ version: 2, tags: { weights: "full" } }] }],
     ],
-    "GET /base-models?search=": [
+    "GET /api/finetuning/base-models?search=": [
       200,
       [{ name: "Qwen/Qwen3-8B", reference: "hf:Qwen/Qwen3-8B", parameters: 8.19e9, gated: false }],
     ],
-    "GET /base-models?search=qwen%207b": [
+    "GET /api/finetuning/base-models?search=qwen%207b": [
       200,
       [
         {
@@ -771,7 +771,7 @@ test("each model field offers its groups, and Quantize preselects Finetune's out
   await userEvent.keyboard("{ArrowDown}{Enter}");
   expect(model).toHaveValue("model:qwen-sft@2");
   // The browser asks the API for Hub models, never huggingface.co itself.
-  expect(calls.map((call) => call.route)).toContain("GET /base-models?search=");
+  expect(calls.map((call) => call.route)).toContain("GET /api/finetuning/base-models?search=");
 });
 
 const DATASET = "^dataset:[A-Za-z0-9][A-Za-z0-9_.-]*(@d+)?$";
@@ -829,17 +829,18 @@ function datasetsApi(routes: Parameters<typeof fakeApi>[0] = {}) {
     { name: "chat", versions: [{ version: 1, size_bytes: 9, row_format: "messages" }] },
   ];
   return fakeApi({
-    "GET /schema": [200, datasetsSchema],
-    "GET /datasets": () => [200, datasets],
-    "GET /pipelines": [200, []],
-    "POST /datasets/support/versions?row_formats=messages,prompt_completion,text": () => {
-      datasets = [
-        ...datasets,
-        { name: "support", versions: [{ version: 1, size_bytes: 9, row_format: "text" }] },
-      ];
-      return [201, { version: 1 }];
-    },
-    "POST /datasets/pairs/versions?row_formats=messages,prompt_completion,text": [
+    "GET /api/finetuning/schema": [200, datasetsSchema],
+    "GET /api/finetuning/datasets": () => [200, datasets],
+    "GET /api/finetuning/pipelines": [200, []],
+    "POST /api/finetuning/datasets/support/versions?row_formats=messages,prompt_completion,text":
+      () => {
+        datasets = [
+          ...datasets,
+          { name: "support", versions: [{ version: 1, size_bytes: 9, row_format: "text" }] },
+        ];
+        return [201, { version: 1 }];
+      },
+    "POST /api/finetuning/datasets/pairs/versions?row_formats=messages,prompt_completion,text": [
       422,
       {
         detail:
@@ -870,10 +871,12 @@ test("uploading a JSONL file in a Dataset field selects it", async () => {
 
   expect(await screen.findByRole("combobox", { name: /^Dataset/ })).toHaveValue("dataset:support");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  const upload = calls.find((call) => call.route.startsWith("POST /datasets/support"))!;
+  const upload = calls.find((call) =>
+    call.route.startsWith("POST /api/finetuning/datasets/support"),
+  )!;
   expect(upload.body).toBeInstanceOf(File);
   // The dialog's submit isn't the Pipeline's.
-  expect(calls.map((call) => call.route)).not.toContain("POST /pipelines");
+  expect(calls.map((call) => call.route)).not.toContain("POST /api/finetuning/pipelines");
 });
 
 test("a wrong row format shows the API's error in the dialog", async () => {
@@ -982,10 +985,10 @@ const quantizeSchema = {
 
 test("Quantize shows Calibration, required, only for a scheme that calibrates", async () => {
   const calls = fakeApi({
-    "GET /schema": [200, quantizeSchema],
-    "GET /datasets": [200, []],
-    "GET /pipelines": [200, []],
-    "POST /pipelines": [202, { id: 10 }],
+    "GET /api/finetuning/schema": [200, quantizeSchema],
+    "GET /api/finetuning/datasets": [200, []],
+    "GET /api/finetuning/pipelines": [200, []],
+    "POST /api/finetuning/pipelines": [202, { id: 10 }],
   });
   renderApp("/pipelines/new");
   await userEvent.click(await screen.findByRole("button", { name: /add quantize/i }));
@@ -1002,7 +1005,7 @@ test("Quantize shows Calibration, required, only for a scheme that calibrates", 
   await userEvent.click(screen.getByRole("button", { name: /submit/i }));
 
   await screen.findByText(/Submitted Pipeline 10/);
-  const submitted = calls.find((call) => call.route === "POST /pipelines")!.body;
+  const submitted = calls.find((call) => call.route === "POST /api/finetuning/pipelines")!.body;
   expect(submitted.request.quantize).toEqual({
     scheme: "w4a16-gptq",
     calibration: { samples: 512 },
@@ -1011,9 +1014,9 @@ test("Quantize shows Calibration, required, only for a scheme that calibrates", 
 
 test("Quantize shows the benchmark, and the chosen scheme's results or that none were measured", async () => {
   fakeApi({
-    "GET /schema": [200, { ...quantizeSchema, acceleration_benchmark: benchmark }],
-    "GET /datasets": [200, []],
-    "GET /pipelines": [200, []],
+    "GET /api/finetuning/schema": [200, { ...quantizeSchema, acceleration_benchmark: benchmark }],
+    "GET /api/finetuning/datasets": [200, []],
+    "GET /api/finetuning/pipelines": [200, []],
   });
   renderApp("/pipelines/new");
   await userEvent.click(await screen.findByRole("button", { name: /add quantize/i }));
@@ -1070,10 +1073,10 @@ test("a Sweep tunes a setting picked by name, from a range around its default", 
     },
   };
   const calls = fakeApi({
-    "GET /schema": [200, withSweep],
-    "GET /datasets": [200, []],
-    "GET /pipelines": [200, []],
-    "POST /pipelines": [202, { id: 9 }],
+    "GET /api/finetuning/schema": [200, withSweep],
+    "GET /api/finetuning/datasets": [200, []],
+    "GET /api/finetuning/pipelines": [200, []],
+    "POST /api/finetuning/pipelines": [202, { id: 9 }],
   });
   renderApp("/pipelines/new");
   const parameters = await screen.findByRole("group", { name: /^Parameters/ });
@@ -1110,7 +1113,7 @@ test("a Sweep tunes a setting picked by name, from a range around its default", 
 
   await userEvent.click(screen.getByRole("button", { name: /submit/i }));
   await screen.findByText(/Submitted Pipeline 9/);
-  const submitted = calls.find((call) => call.route === "POST /pipelines")!.body;
+  const submitted = calls.find((call) => call.route === "POST /api/finetuning/pipelines")!.body;
   expect(submitted.request.sweep.settings).toEqual({ num_train_epochs: 3 });
   expect(submitted.request.sweep.parameters.settings).toEqual({
     learning_rate: { min: 1e-4, max: 3e-4 },

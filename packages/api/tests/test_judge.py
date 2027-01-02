@@ -2,8 +2,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from mlp_api.endpoints.stats_history import sample_endpoint_stats
-from mlp_api.judge.lifecycle import reconcile_judge
+from mlp_api.serving.endpoints.stats_history import sample_endpoint_stats
+from mlp_api.serving.judge.lifecycle import reconcile_judge
 from mlp_core import api_paths, config
 
 from .test_endpoint_stats import SERVED

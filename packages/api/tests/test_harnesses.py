@@ -5,9 +5,9 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from mlp_api.harnesses.calls import trim_harness_calls
-from mlp_api.harnesses.registry import load_harnesses_into_runner, seed_built_in_harnesses
-from mlp_api.pipelines.hugging_face import HubModel
+from mlp_api.serving.harnesses.calls import harness_overview, trim_harness_calls
+from mlp_api.serving.harnesses.registry import load_harnesses_into_runner, seed_built_in_harnesses
+from mlp_api.storage.hugging_face import HubModel
 from mlp_core import api_paths, config
 
 from .conftest import INTERNAL_TOKEN
@@ -311,13 +311,10 @@ def test_the_proxys_harness_calls_make_the_overview_and_the_failed_calls(logged_
     refused = api.post(api_paths.HARNESS_CALLS, json=calls, headers={"Authorization": "Bearer x"})
 
     assert (posted.status_code, refused.status_code) == (204, 401)
-    assert (
-        api.get(api_paths.HARNESS_OVERVIEW.format(name="weather"), headers=headers).status_code
-        == 401
-    )
+    assert api.get(api_paths.HARNESSES, headers=headers).status_code == 401
     api.post(api_paths.LOGIN, json={"password": "correct horse battery staple"})
-    overview = api.get(api_paths.HARNESS_OVERVIEW.format(name="weather")).json()
-    assert overview == {
+    listed = {found["name"]: found for found in api.get(api_paths.HARNESSES).json()}
+    assert listed["weather"]["overview"] == {
         "calls": 3,
         "success_share": 2 / 3,
         "failures": 1,
@@ -332,12 +329,12 @@ def test_harness_calls_are_kept_30_days_and_deleted_with_their_harness(logged_in
     old = datetime.now(UTC) - timedelta(days=31)
     headers = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
     logged_in_api.post(api_paths.HARNESS_CALLS, json=[call(time=old), call()], headers=headers)
-    overview = api_paths.HARNESS_OVERVIEW.format(name="weather")
+    engine = logged_in_api.app.state.engine
 
-    trim_harness_calls(logged_in_api.app.state.engine, datetime.now(UTC))
-    assert logged_in_api.get(overview).json()["calls"] == 1
+    trim_harness_calls(engine, datetime.now(UTC))
+    assert harness_overview(engine, "weather")["calls"] == 1
     logged_in_api.delete(api_paths.HARNESS.format(name="weather"))
-    assert logged_in_api.get(overview).json()["calls"] == 0
+    assert harness_overview(engine, "weather")["calls"] == 0
 
 
 def test_an_endpoint_without_harnesses_is_handed_none(logged_in_api, qwen_on_the_hub):

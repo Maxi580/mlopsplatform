@@ -8,7 +8,7 @@ export function gpuSharesSummary(shares: GpuShares = {}): string {
   return held.length ? `GPU Share: ${held.join(", ")}` : "";
 }
 
-// A Pipeline as `GET /pipelines` lists it.
+// A Pipeline as `GET /api/finetuning/pipelines` lists it.
 export type Pipeline = {
   id: number;
   name: string;
@@ -31,7 +31,7 @@ export type SweepOutput = {
   objective: number;
 };
 
-// A benchmark of the catalog, as `GET /benchmarks` lists it.
+// A benchmark of the catalog, as `GET /api/finetuning/benchmarks` lists it.
 export type Benchmark = {
   name: string;
   category: string;

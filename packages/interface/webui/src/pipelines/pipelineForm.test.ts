@@ -11,7 +11,7 @@ import {
 } from "./pipelineForm";
 import { tunedParameterFields, tunedRange } from "./sweepParameters";
 
-// A trimmed copy of `GET /schema`, with each shape the form must handle.
+// A trimmed copy of `GET /api/finetuning/schema`, with each shape the form must handle.
 const schema = {
   type: "object",
   required: ["name", "finetune"],

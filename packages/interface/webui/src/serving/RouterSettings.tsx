@@ -14,8 +14,8 @@ type DecisionModel = {
   host: string | null;
   gpu_memory_utilization: number | null;
 };
-// What `GET /router` answers: the settings, its URL and key, and the hosted Decision Model's
-// status and pinned model while there is one.
+// What `GET /api/serving/router` answers: the settings, its URL and key, and the hosted Decision
+// Model's status and pinned model while there is one.
 export type Router = {
   enabled: boolean;
   decision_model: DecisionModel;

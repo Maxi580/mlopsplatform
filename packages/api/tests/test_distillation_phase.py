@@ -1,6 +1,6 @@
 import pytest
 
-from mlp_api.pipelines.hugging_face import HubModel
+from mlp_api.storage.hugging_face import HubModel
 
 from .test_datasets import jsonl, upload
 from .test_endpoints import register_adapter

@@ -2,7 +2,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from mlp_api.pipelines.hugging_face import HubModel
+from mlp_api.storage.hugging_face import HubModel
 from mlp_core import api_paths
 
 from .conftest import PASSWORD

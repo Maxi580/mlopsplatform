@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from mlp_api.pipelines.hugging_face import HubModel
-from mlp_api.pipelines.reconciler import reconcile_once
+from mlp_api.reconciler import reconcile_once
+from mlp_api.storage.hugging_face import HubModel
 from mlp_core import api_paths
 
 from .test_datasets import datasets, jsonl, upload

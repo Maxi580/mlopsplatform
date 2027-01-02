@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from mlp_api.endpoints.stats import quantile
-from mlp_api.pipelines.hugging_face import HubModel
+from mlp_api.serving.endpoints.stats import quantile
+from mlp_api.storage.hugging_face import HubModel
 from mlp_core import api_paths
 
 from .test_endpoints import COMMIT, QWEN, endpoints, reconcile, start

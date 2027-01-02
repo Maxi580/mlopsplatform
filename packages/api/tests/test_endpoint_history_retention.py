@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mlp_api.endpoints.history_retention import trim_endpoint_history
+from mlp_api.serving.endpoints.history_retention import trim_endpoint_history
 
 from .test_endpoint_stats import qwen_on_the_hub  # noqa: F401
 from .test_endpoints import delete_endpoint, endpoints, start, stop

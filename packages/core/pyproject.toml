@@ -4,6 +4,10 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = ["pydantic-settings"]
 
+[project.optional-dependencies]
+# `mlp_core.tables`, for the services that read the database.
+tables = ["sqlalchemy"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

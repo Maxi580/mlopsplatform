@@ -17,7 +17,10 @@ const running: Pipeline = {
 };
 
 test("the page shows the GPU count and links the KFP and MLflow UIs", async () => {
-  fakeApi({ "GET /pipelines": [200, []], "GET /settings": [200, { gpu_count: 4 }] });
+  fakeApi({
+    "GET /api/finetuning/pipelines": [200, []],
+    "GET /api/settings": [200, { gpu_count: 4 }],
+  });
   renderApp("/");
 
   expect(await screen.findByText("4 GPUs")).toBeInTheDocument();
@@ -33,7 +36,10 @@ test("the page shows the GPU count and links the KFP and MLflow UIs", async () =
 });
 
 test("each Pipeline shows its Owner, status, Stages and links", async () => {
-  fakeApi({ "GET /pipelines": [200, [running]], "GET /settings": [200, { gpu_count: 1 }] });
+  fakeApi({
+    "GET /api/finetuning/pipelines": [200, [running]],
+    "GET /api/settings": [200, { gpu_count: 1 }],
+  });
   renderApp("/");
 
   const row = (await screen.findByText("qwen-sft")).closest("tr")!;
@@ -49,7 +55,10 @@ test("each Pipeline shows its Owner, status, Stages and links", async () => {
 
 test("a failed Pipeline says why", async () => {
   const failed: Pipeline = { ...running, status: "failed", failure: "Out of GPU memory." };
-  fakeApi({ "GET /pipelines": [200, [failed]], "GET /settings": [200, { gpu_count: 1 }] });
+  fakeApi({
+    "GET /api/finetuning/pipelines": [200, [failed]],
+    "GET /api/settings": [200, { gpu_count: 1 }],
+  });
   renderApp("/");
 
   expect(await screen.findByText("Out of GPU memory.")).toBeInTheDocument();
@@ -64,11 +73,11 @@ const shareSchema = {
   },
 };
 const resumeRoutes = (pipeline: Pipeline): Parameters<typeof fakeApi>[0] => ({
-  "GET /pipelines": [200, [pipeline]],
-  "GET /settings": [200, { gpu_count: 1 }],
-  "GET /schema": [200, shareSchema],
-  "GET /gpus/reserved": [200, { reserved_percent: 35, recommended_max: 0.85 }],
-  "POST /pipelines/7/resume": [202, { id: 8 }],
+  "GET /api/finetuning/pipelines": [200, [pipeline]],
+  "GET /api/settings": [200, { gpu_count: 1 }],
+  "GET /api/finetuning/schema": [200, shareSchema],
+  "GET /api/gpu": [200, { reserved_percent: 35, recommended_max: 0.85 }],
+  "POST /api/finetuning/pipelines/7/resume": [202, { id: 8 }],
 });
 
 test.each([
@@ -95,7 +104,7 @@ test("a Resume left empty keeps the stored shares", async () => {
   expect(
     await screen.findByText("Submitted Pipeline 8, which resumes Pipeline 7"),
   ).toBeInTheDocument();
-  const resumed = calls.find((call) => call.route === "POST /pipelines/7/resume");
+  const resumed = calls.find((call) => call.route === "POST /api/finetuning/pipelines/7/resume");
   expect(resumed?.body).toEqual({ secrets: {} });
 });
 
@@ -116,7 +125,7 @@ test("a Resume sends new shares for each Stage holding one, and Secrets", async 
   await userEvent.click(screen.getByRole("button", { name: "Resume Pipeline 7" }));
 
   await screen.findByText("Submitted Pipeline 8, which resumes Pipeline 7");
-  const resumed = calls.find((call) => call.route === "POST /pipelines/7/resume");
+  const resumed = calls.find((call) => call.route === "POST /api/finetuning/pipelines/7/resume");
   expect(resumed?.body).toEqual({
     secrets: { hf_token: "hf_secret" },
     gpu_share: 0.7,
@@ -145,7 +154,10 @@ test("a Pipeline that swept shows the best parameters it found", async () => {
       objective: 0.42,
     },
   };
-  fakeApi({ "GET /pipelines": [200, [swept]], "GET /settings": [200, { gpu_count: 1 }] });
+  fakeApi({
+    "GET /api/finetuning/pipelines": [200, [swept]],
+    "GET /api/settings": [200, { gpu_count: 1 }],
+  });
   renderApp("/");
 
   const row = (await screen.findByText("qwen-sft")).closest("tr")!;
@@ -158,8 +170,8 @@ test("the list updates live", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   let status = "running";
   fakeApi({
-    "GET /pipelines": () => [200, [{ ...running, status }]],
-    "GET /settings": [200, { gpu_count: 1 }],
+    "GET /api/finetuning/pipelines": () => [200, [{ ...running, status }]],
+    "GET /api/settings": [200, { gpu_count: 1 }],
   });
   renderApp("/");
   expect(await screen.findByText("running")).toBeInTheDocument();
@@ -177,9 +189,9 @@ test("a finished Pipeline is deleted with its trashcan, and only a finished one 
     { ...running, status: "succeeded" },
   ];
   const calls = fakeApi({
-    "GET /pipelines": () => [200, listed],
-    "GET /settings": [200, { gpu_count: 1 }],
-    "DELETE /pipelines/7": () => {
+    "GET /api/finetuning/pipelines": () => [200, listed],
+    "GET /api/settings": [200, { gpu_count: 1 }],
+    "DELETE /api/finetuning/pipelines/7": () => {
       listed = listed.filter((pipeline) => pipeline.id !== 7);
       return [204, null];
     },
@@ -192,15 +204,15 @@ test("a finished Pipeline is deleted with its trashcan, and only a finished one 
 
   expect(await screen.findByText("Deleted Pipeline 7")).toBeInTheDocument();
   expect(screen.queryByText("qwen-sft")).not.toBeInTheDocument();
-  expect(calls.map((call) => call.route)).toContain("DELETE /pipelines/7");
+  expect(calls.map((call) => call.route)).toContain("DELETE /api/finetuning/pipelines/7");
 });
 
 test("cancel asks once more, then cancels", async () => {
   let status = "running";
   const calls = fakeApi({
-    "GET /pipelines": () => [200, [{ ...running, status }]],
-    "GET /settings": [200, { gpu_count: 1 }],
-    "POST /pipelines/7/cancel": () => {
+    "GET /api/finetuning/pipelines": () => [200, [{ ...running, status }]],
+    "GET /api/settings": [200, { gpu_count: 1 }],
+    "POST /api/finetuning/pipelines/7/cancel": () => {
       status = "cancelled";
       return [200, { id: 7, status }];
     },
@@ -212,13 +224,13 @@ test("cancel asks once more, then cancels", async () => {
 
   expect(await screen.findByText("Cancelled Pipeline 7")).toBeInTheDocument();
   expect(await screen.findByText("cancelled")).toBeInTheDocument();
-  expect(calls.map((call) => call.route)).toContain("POST /pipelines/7/cancel");
+  expect(calls.map((call) => call.route)).toContain("POST /api/finetuning/pipelines/7/cancel");
   expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
 });
 
 test("a Pipeline's row shows the GPU Share of its Stages", async () => {
   fakeApi({
-    "GET /pipelines": [
+    "GET /api/finetuning/pipelines": [
       200,
       [
         {
@@ -228,7 +240,7 @@ test("a Pipeline's row shows the GPU Share of its Stages", async () => {
         },
       ],
     ],
-    "GET /settings": [200, { gpu_count: 1 }],
+    "GET /api/settings": [200, { gpu_count: 1 }],
   });
   renderApp("/");
 

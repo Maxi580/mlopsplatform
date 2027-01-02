@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mlp_api.endpoints.environment import EndpointEnvironment
+from mlp_api.serving.endpoints.environment import EndpointEnvironment
 from mlp_core import api_paths
 from mlp_core.endpoint_spec import ServingOptions, VllmModel
 from mlp_core.endpoint_spec import vllm_args as shared_vllm_args
